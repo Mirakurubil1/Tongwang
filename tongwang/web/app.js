@@ -5,20 +5,20 @@ const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-dig
 const calendar = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long", day: "numeric" });
 const shortDate = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" });
 const draftHint = "Enter 发送 · Shift + Enter 换行";
+const wideWorkspace = matchMedia("(min-width: 1080px)");
 const state = {
   me: null,
   people: [],
   rooms: [],
   entry: location.origin,
   roomId: 0,
+  aiExpanded: null,
   generation: 0,
   messages: [],
   clearedTo: null,
   more: false,
   loaded: false,
-  nav: "rooms",
   navKey: "",
-  memberKey: "",
   drafts: new Map(),
   pending: new Set(),
   read: new Map(),
@@ -27,7 +27,7 @@ let pollTimer;
 let pollRequest;
 let toastTimer;
 let deletingRoom = 0;
-let startingDirect = false;
+let roomForm;
 
 function element(tag, className, content) {
   const node = document.createElement(tag);
@@ -78,13 +78,11 @@ function toast(content) {
   toastTimer = setTimeout(() => { node.hidden = true; }, 3200);
 }
 
-function connection(lost) {
+function connection(lost, data) {
   const node = $("connection");
-  const value = String(lost);
-  if (node.dataset.lost !== value) {
-    node.dataset.lost = value;
-    node.lastElementChild.textContent = lost ? "连接中断" : "已连接";
-  }
+  const waiting = Boolean(data?.local_mesh && !data.network_ready);
+  node.dataset.lost = String(lost || waiting);
+  node.lastElementChild.textContent = lost ? "连接中断" : waiting ? "等待局域网" : data?.local_mesh ? "局域网在线" : "已连接";
 }
 
 function setAvatar(node, name, id, online = false, group = false) {
@@ -114,27 +112,17 @@ function updateProfile() {
   $("my-name").textContent = me.name;
   $("my-ip").textContent = me.ip;
   $("entry-address").textContent = state.entry;
-  $("online-count").textContent = state.people.filter((person) => person.online).length;
 }
 
-function navigation(tab) {
-  state.nav = tab;
-  $("room-tab").setAttribute("aria-pressed", String(tab === "rooms"));
-  $("device-tab").setAttribute("aria-pressed", String(tab === "people"));
-  const search = $("search");
-  search.value = "";
-  search.placeholder = tab === "rooms" ? "搜索会话" : "搜索昵称或 IP";
-  search.setAttribute("aria-label", search.placeholder);
-  $("navigation-list").setAttribute("aria-label", tab === "rooms" ? "会话列表" : "设备列表");
-  renderNavigation();
-}
-
-function item(title, detail, avatarNode) {
+function roomItem(title, detail) {
   const button = element("button", "list-item");
   button.type = "button";
+  const symbol = element("span", "room-symbol");
+  symbol.setAttribute("aria-hidden", "true");
+  symbol.append(element("i", "icon icon-chat"));
   const copy = element("span", "list-copy");
   copy.append(element("strong", "", title), element("small", "", detail));
-  button.append(avatarNode, copy);
+  button.append(symbol, copy);
   return button;
 }
 
@@ -149,58 +137,59 @@ function listTime(stamp) {
 
 function renderNavigation() {
   const query = $("search").value.trim().toLocaleLowerCase();
-  const key = JSON.stringify([state.nav, query, state.roomId, state.rooms, state.people]);
+  const key = JSON.stringify([query, state.roomId, state.rooms, state.people]);
   if (key === state.navKey) return;
   state.navKey = key;
   const list = $("navigation-list");
   const focusKey = list.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
   const fragment = document.createDocumentFragment();
-  if (state.nav === "rooms") {
-    for (const room of state.rooms) {
-      const title = roomName(room);
-      if (!title.toLocaleLowerCase().includes(query)) continue;
-      const preview = room.file_name ? `文件 · ${room.file_name}` : room.body || "还没有消息";
-      const group = room.kind === "group";
-      const detail = group && room.last_author ? `${room.last_author}：${preview}` : preview;
-      const peer = group ? null : peerFor(room);
-      const button = item(title, detail, avatar(title, peer?.id ?? room.id, peer?.online, group));
-      button.dataset.key = `room-${room.id}`;
-      if (room.id === state.roomId) button.setAttribute("aria-current", "true");
-      if (room.last_at || room.unread) {
-        const meta = element("span", "list-meta");
-        if (room.last_at) meta.append(element("span", "", listTime(room.last_at)));
-        if (room.unread) {
-          const badge = element("span", "unread", room.unread > 99 ? "99+" : String(room.unread));
-          badge.setAttribute("aria-label", `${room.unread} 条未读`);
-          meta.append(badge);
-        }
-        button.append(meta);
+  for (const room of state.rooms) {
+    const title = roomName(room);
+    if (!title.toLocaleLowerCase().includes(query)) continue;
+    const preview = room.file_name ? `文件 · ${room.file_name}` : room.body || "还没有消息";
+    const group = room.kind === "group";
+    const detail = group && room.last_author ? `${room.last_author}：${preview}` : preview;
+    const button = roomItem(title, detail);
+    button.dataset.key = `room-${room.id}`;
+    if (room.id === state.roomId) button.setAttribute("aria-current", "true");
+    if (room.last_at || room.unread) {
+      const meta = element("span", "list-meta");
+      if (room.last_at) meta.append(element("span", "", listTime(room.last_at)));
+      if (room.unread) {
+        const badge = element("span", "unread", room.unread > 99 ? "99+" : String(room.unread));
+        badge.setAttribute("aria-label", `${room.unread} 条未读`);
+        meta.append(badge);
       }
-      button.addEventListener("click", () => selectRoom(room.id));
-      fragment.append(button);
+      button.append(meta);
     }
-  } else {
-    const people = [...state.people].sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name, "zh-CN") || a.id - b.id);
-    for (const person of people) {
-      if (!`${person.name} ${person.ip}`.toLocaleLowerCase().includes(query)) continue;
-      const button = item(person.name, `${person.ip} · ${person.online ? "在线" : "离线"}`, avatar(person.name, person.id, person.online));
-      button.dataset.key = `person-${person.id}`;
-      button.title = `与 ${person.name} 私聊`;
-      button.addEventListener("click", () => openDirect(person.id));
-      fragment.append(button);
-    }
+    button.addEventListener("click", () => selectRoom(room.id));
+    fragment.append(button);
   }
   if (!fragment.childElementCount) {
-    let hint = state.nav === "rooms" ? "暂无会话。可在设备列表发起聊天。" : "暂无其他设备加入。";
-    if (query) hint = "没有匹配的结果。";
-    fragment.append(element("p", "list-empty", hint));
+    fragment.append(element("p", "list-empty", query ? "没有匹配的会话。" : "点击「发起会话」开始聊天。"));
   }
   list.replaceChildren(fragment);
   if (focusKey) list.querySelector(`[data-key="${focusKey}"]`)?.focus({ preventScroll: true });
 }
 
+function updateAiDetails(room) {
+  const available = Boolean(room?.ai_ref);
+  const open = available && (state.aiExpanded ?? wideWorkspace.matches);
+  $("copy-room").hidden = $("ai-toggle").hidden = !available;
+  $("ai-toggle").setAttribute("aria-expanded", String(open));
+  $("ai-details").hidden = !open;
+  $("conversation").dataset.aiOpen = String(open);
+  $("ai-room").textContent = available ? roomName(room) : "";
+  $("ai-identity").textContent = available ? state.me.name : "";
+  const reference = room?.ai_ref || "";
+  if ($("ai-reference").textContent !== reference) $("ai-reference").textContent = reference;
+  const slot = $(open ? "ai-skill" : "nav-skill");
+  const download = $("skill-download");
+  if (download.parentElement !== slot) slot.append(download);
+}
+
 function updateHeader(room) {
-  $("copy-room").hidden = !room.ai_ref;
+  updateAiDetails(room);
   const title = roomName(room);
   const group = room.kind === "group";
   const peer = group ? null : peerFor(room);
@@ -231,6 +220,7 @@ function selectRoom(id, refresh = true) {
     $("empty").hidden = Boolean(id);
     $("conversation").hidden = !id;
     const room = state.rooms.find((entry) => entry.id === id);
+    if (!room) updateAiDetails(null);
     if (id) {
       if (room) {
         updateHeader(room);
@@ -309,13 +299,16 @@ function displayState(data, requestedAfter) {
   $("skill-download").hidden = !data.local_mesh;
   document.querySelector(".invite").hidden = Boolean(data.local_mesh);
   $("copy-mobile").hidden = Boolean(data.local_mesh);
-  state.people = data.people;
+  const people = data.people.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name, "zh-CN") || a.id - b.id);
+  const directoryChanged = JSON.stringify(people) !== JSON.stringify(state.people);
+  state.people = people;
   state.rooms = data.rooms;
   state.entry = ["localhost", "127.0.0.1"].includes(location.hostname) ? data.entry || location.origin : location.origin;
   $("gate").hidden = true;
   $("workspace").hidden = false;
   updateProfile();
-  if ($("group-dialog").open) renderGroupPeople();
+  if (directoryChanged && $("find-dialog").open) renderFinder();
+  if (directoryChanged && $("start-dialog").open) updateRecipients();
 
   const room = state.rooms.find((entry) => entry.id === state.roomId);
   if (room && data.messages) {
@@ -357,7 +350,7 @@ async function refreshNow() {
   try {
     const data = await api(`/api/state?room=${room}&after=${after}`, { signal: request.signal });
     if (request.signal.aborted) return;
-    connection(false);
+    connection(false, data);
     if (displayState(data, after)) delay = 0;
   } catch (error) {
     if (request.signal.aborted) return;
@@ -524,73 +517,161 @@ async function sendFile(event) {
   }
 }
 
-async function openDirect(person) {
-  if (startingDirect) return;
-  startingDirect = true;
-  try {
-    const result = await post("/api/rooms", { kind: "direct", person });
-    navigation("rooms");
-    selectRoom(result.id);
-  } catch (error) {
-    toast(errorText(error));
-  } finally {
-    startingDirect = false;
+function matchesPeople(query) {
+  const text = query.trim().toLocaleLowerCase();
+  return text ? state.people.filter(person => (person.name + " " + person.ip).toLocaleLowerCase().includes(text)) : [];
+}
+
+function personDetail(person) {
+  const duplicate = state.people.some(other => other.id !== person.id && other.name === person.name && other.ip === person.ip);
+  return [person.online ? "在线" : "离线", person.ip, duplicate ? "#" + person.id : ""].filter(Boolean).join(" · ");
+}
+
+function renderFinder() {
+  const query = $("find-query").value;
+  const people = matchesPeople(query);
+  const list = $("find-results");
+  const focusedId = list.contains(document.activeElement) ? document.activeElement.dataset.person : null;
+  list.replaceChildren();
+  if (!people.length) {
+    list.append(element("p", "list-empty", query.trim() ? "没有匹配的人员。" : "输入昵称，查找在线或曾经发现的人员。"));
+  }
+  for (const person of people) {
+    const row = element("div", "find-result");
+    const info = element("div", "list-copy");
+    info.append(element("strong", "", person.name), element("small", "", personDetail(person)));
+    const button = element("button", "primary", "发起私聊");
+    button.type = "button";
+    button.dataset.person = String(person.id);
+    button.addEventListener("click", () => { $("find-dialog").close(); openStart(person.id); });
+    row.append(avatar(person.name, person.id, person.online), info, button);
+    list.append(row);
+  }
+  if (focusedId) list.querySelector('[data-person="' + focusedId + '"]')?.focus({ preventScroll: true });
+}
+
+function updateTopics() {
+  const id = Number($("recipient").value);
+  const rooms = state.rooms.filter(room => room.kind === "direct" && room.members.includes(id) && room.name);
+  $("known-topics").replaceChildren(...rooms.map(room => new Option(room.name, room.name)));
+}
+
+function updateRecipients() {
+  const field = $("recipient");
+  const id = field.value;
+  field.replaceChildren(new Option(state.people.length ? "选择聊天对象" : "还没有发现其他人员", ""));
+  for (const person of state.people) field.add(new Option(person.name + " · " + personDetail(person), String(person.id)));
+  field.value = id;
+  const known = new Set(state.people.map(person => person.id));
+  for (const selected of roomForm.members) if (!known.has(selected)) roomForm.members.delete(selected);
+  updateTopics();
+  renderMembers();
+  updateStart();
+}
+
+function renderChips() {
+  const chips = $("selected-members");
+  chips.replaceChildren();
+  for (const person of state.people.filter(p => roomForm.members.has(p.id))) {
+    const remove = element("button", "member-chip", person.name + "  ×");
+    remove.type = "button";
+    remove.title = personDetail(person);
+    remove.setAttribute("aria-label", "移除 " + person.name);
+    remove.addEventListener("click", () => {
+      roomForm.members.delete(person.id);
+      renderMembers();
+      updateStart();
+      $("member-query").focus();
+    });
+    chips.append(remove);
   }
 }
 
-function renderGroupPeople() {
-  const target = $("group-members");
-  const checked = new Set(Array.from(target.querySelectorAll(":checked"), (input) => input.value));
-  const key = JSON.stringify(state.people.map(({ id, name, ip }) => [id, name, ip]).sort((a, b) => a[0] - b[0]));
-  if (key === state.memberKey) return;
-  state.memberKey = key;
-  const people = [...state.people].sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.id - b.id);
-  target.replaceChildren();
+function renderMembers() {
+  const query = $("member-query").value;
+  const results = $("member-results");
+  const people = matchesPeople(query);
+  results.replaceChildren();
+  results.hidden = !query.trim();
+  if (query.trim() && !people.length) results.append(element("p", "list-empty", "没有匹配的成员。"));
   for (const person of people) {
     const label = element("label", "");
     const check = element("input", "");
     check.type = "checkbox";
-    check.name = "members";
-    check.value = person.id;
-    check.checked = checked.has(check.value);
-    label.append(check, element("span", "", person.name), element("small", "", person.ip));
-    target.append(label);
+    check.checked = roomForm.members.has(person.id);
+    check.addEventListener("change", () => {
+      if (check.checked && roomForm.members.size >= 99) {
+        check.checked = false;
+        showError("start-error", "最多可选择 99 位成员。");
+        return;
+      }
+      if (check.checked) roomForm.members.add(person.id);
+      else roomForm.members.delete(person.id);
+      showError("start-error");
+      renderChips();
+      updateStart();
+    });
+    label.append(check, element("span", "", person.name), element("small", "", personDetail(person)));
+    results.append(label);
   }
-  if (!people.length) target.append(element("p", "list-empty", "等其他设备加入后，就能选择成员。"));
-  updateGroupButton();
+  renderChips();
 }
 
-function updateGroupButton() {
-  $("create-group").disabled = $("group-form").dataset.busy === "true" || !$("group-name").value.trim() || !$("group-members").querySelector(":checked");
+function updateStart() {
+  const group = roomForm.kind === "group";
+  $("direct-mode").setAttribute("aria-pressed", String(!group));
+  $("group-mode").setAttribute("aria-pressed", String(group));
+  $("direct-fields").hidden = group;
+  $("group-fields").hidden = !group;
+  $("direct-fields").disabled = group || roomForm.busy;
+  $("group-fields").disabled = !group || roomForm.busy;
+  $("direct-mode").disabled = $("group-mode").disabled = roomForm.busy;
+  $("confirm-start").textContent = group ? "创建群聊" : "打开私聊";
+  $("confirm-start").disabled = roomForm.busy || (group ? !$("group-name").value.trim() || !roomForm.members.size : !$("recipient").value);
 }
 
-function openGroup() {
-  $("group-form").reset();
-  showError("group-error");
-  renderGroupPeople();
-  updateGroupButton();
-  $("group-dialog").showModal();
-  $("group-name").focus();
+function openStart(personId) {
+  roomForm = { kind: "direct", members: new Set(), busy: false, requestId: nonce(), requestBody: "" };
+  $("start-form").reset();
+  showError("start-error");
+  $("group-self").textContent = state.me.name + "（我）将自动加入。";
+  updateRecipients();
+  $("recipient").value = personId ? String(personId) : "";
+  updateTopics();
+  updateStart();
+  $("start-dialog").showModal();
+  $(personId ? "topic-name" : "recipient").focus();
 }
 
-async function createGroup(event) {
+async function submitRoom(event) {
   event.preventDefault();
-  const form = $("group-form");
-  if (form.dataset.busy === "true") return;
-  form.dataset.busy = "true";
-  updateGroupButton();
-  showError("group-error");
+  const form = roomForm;
+  if (form.busy || $("confirm-start").disabled) return;
+  let body;
+  if (form.kind === "direct") {
+    body = { kind: "direct", person: Number($("recipient").value), name: $("topic-name").value.trim() };
+  } else {
+    body = { kind: "group", name: $("group-name").value.trim(), people: [...form.members].sort((a, b) => a - b) };
+    const signature = JSON.stringify(body);
+    if (signature !== form.requestBody) { form.requestId = nonce(); form.requestBody = signature; }
+    body.request_id = form.requestId;
+  }
+  showError("start-error");
+  form.busy = true;
+  updateStart();
   try {
-    const people = new FormData(form).getAll("members").map(Number);
-    const result = await post("/api/rooms", { kind: "group", name: $("group-name").value, people });
-    $("group-dialog").close();
-    navigation("rooms");
-    selectRoom(result.id);
+    const result = await post("/api/rooms", body);
+    if (form === roomForm && $("start-dialog").open) {
+      $("start-dialog").close();
+      $("search").value = "";
+      selectRoom(result.id);
+    } else refreshNow();
   } catch (error) {
-    showError("group-error", errorText(error));
+    if (form === roomForm && $("start-dialog").open) showError("start-error", errorText(error));
+    else toast(errorText(error));
   } finally {
-    form.dataset.busy = "false";
-    updateGroupButton();
+    form.busy = false;
+    if (form === roomForm) updateStart();
   }
 }
 
@@ -668,9 +749,13 @@ $("join-form").addEventListener("submit", async (event) => {
     button.disabled = false;
   }
 });
-$("room-tab").addEventListener("click", () => navigation("rooms"));
-$("device-tab").addEventListener("click", () => navigation("people"));
-$("show-devices").addEventListener("click", () => { navigation("people"); $("device-tab").focus(); });
+$("find-people").addEventListener("click", () => {
+  $("find-query").value = "";
+  renderFinder();
+  $("find-dialog").showModal();
+  $("find-query").focus();
+});
+$("find-query").addEventListener("input", renderFinder);
 $("search").addEventListener("input", renderNavigation);
 $("copy-address").addEventListener("click", () => copyValue(state.entry, "连接地址"));
 $("copy-mobile").addEventListener("click", () => copyValue(state.entry, "连接地址"));
@@ -678,7 +763,15 @@ $("copy-room").addEventListener("click", () => {
   const room = state.rooms.find(item => item.id === state.roomId);
   if (room?.ai_ref) copyValue(room.ai_ref, "会话识别信息");
 });
-$("back").addEventListener("click", () => { selectRoom(0); $("room-tab").focus(); });
+$("ai-toggle").addEventListener("click", () => {
+  state.aiExpanded = $("ai-details").hidden;
+  updateAiDetails(state.rooms.find((room) => room.id === state.roomId));
+});
+wideWorkspace.addEventListener("change", () => {
+  state.aiExpanded = null;
+  updateAiDetails(state.rooms.find((room) => room.id === state.roomId));
+});
+$("back").addEventListener("click", () => { selectRoom(0); $("search").focus(); });
 $("older").addEventListener("click", loadOlder);
 $("timeline").addEventListener("scroll", markRead, { passive: true });
 $("attach").addEventListener("click", () => $("file-input").click());
@@ -691,9 +784,19 @@ $("draft").addEventListener("keydown", (event) => {
   }
 });
 $("composer").addEventListener("submit", sendText);
-$("new-group").addEventListener("click", openGroup);
-$("group-form").addEventListener("input", updateGroupButton);
-$("group-form").addEventListener("submit", createGroup);
+$("start-room").addEventListener("click", () => openStart(null));
+for (const kind of ["direct", "group"]) {
+  $(kind + "-mode").addEventListener("click", () => {
+    roomForm.kind = kind;
+    showError("start-error");
+    updateStart();
+    $(kind === "group" ? "group-name" : "recipient").focus();
+  });
+}
+$("recipient").addEventListener("change", () => { $("topic-name").value = ""; updateTopics(); updateStart(); });
+$("group-name").addEventListener("input", updateStart);
+$("member-query").addEventListener("input", renderMembers);
+$("start-form").addEventListener("submit", submitRoom);
 $("delete-room").addEventListener("click", openDelete);
 $("delete-form").addEventListener("submit", deleteRoom);
 for (const button of document.querySelectorAll("[data-close]")) {

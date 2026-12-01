@@ -31,29 +31,37 @@ namespace Tongwang
     {
         private const int TabWidth = 132;
         private const int TabHeight = 46;
-        private readonly Panel tab = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Green, Cursor = Cursors.Hand };
-        private readonly Label badge = new Label { TextAlign = ContentAlignment.MiddleCenter, BackColor = Color.FromArgb(206, 68, 68), ForeColor = Color.White };
+        private readonly Panel tab = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Action, Cursor = Cursors.Hand };
+        private readonly Label badge = new Label { TextAlign = ContentAlignment.MiddleCenter, BackColor = Theme.Accent, ForeColor = Color.White };
         private readonly Panel frame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Visible = false };
         private readonly Label connection = Theme.Label("未连接", true);
         private readonly Label roomTitle = Theme.Label("选择会话");
         private readonly Label roomCaption = Theme.Label("", true);
         private readonly Label placeholder = Theme.Label("正在加入局域网。", true);
         private readonly Label operationNote = Theme.Label("", true);
-        private readonly Button roomsButton = Theme.Button("会话", true);
-        private readonly Button peopleButton = Theme.Button("人员");
-        private readonly Button groupButton = Theme.Button("＋ 新建群聊");
-        private readonly Button deleteButton = Theme.Button("删除会话");
-        private readonly Button topicButton = Theme.Button("新话题");
-        private readonly Button connectButton = Theme.Button("昵称");
-        private readonly Button skillButton = Theme.Button("下载 Skill");
+        private readonly Button findButton = Theme.Button("找人");
+        private readonly Button startButton = Theme.Button("＋ 发起会话", true);
+        private readonly ToolStripMenuItem deleteButton = new ToolStripMenuItem("删除本地会话");
+        private readonly ToolStripMenuItem topicButton = new ToolStripMenuItem("打开或新建话题");
+        private readonly ContextMenuStrip roomMenu = new ContextMenuStrip();
+        private readonly Button roomMore = Theme.Button("···");
+        private readonly ToolStripMenuItem connectButton = new ToolStripMenuItem("设置昵称");
+        private readonly Button skillButton = Theme.Button("↓  下载 AI Skill", true);
         private readonly Button copyRoom = Theme.Button("复制会话标识");
+        private readonly Button aiToggle = Theme.Button("AI 接入");
+        private readonly TableLayoutPanel aiDetails = new TableLayoutPanel();
+        private readonly Label aiRoom = Theme.Label("");
+        private readonly Label aiIdentity = Theme.Label("");
+        private readonly TextBox aiReference = new TextBox { ReadOnly = true, BorderStyle = BorderStyle.None };
+        private bool aiExpanded;
         private readonly Button pinButton = Theme.Button("固定");
         private readonly Button older = Theme.Button("查看更早的消息");
         private readonly Button sendButton = Theme.Button("发送", true);
         private readonly Button attachButton = Theme.Button("文件");
         private readonly ListBox navigation = new ListBox { DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 56, IntegralHeight = false, BorderStyle = BorderStyle.None };
-        private readonly TextBox search = new TextBox { BorderStyle = BorderStyle.FixedSingle };
-        private readonly Composer draft = new Composer { Multiline = true, AcceptsReturn = true, MaxLength = 4000, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.FixedSingle };
+        private readonly SearchBox search = new SearchBox { BorderStyle = BorderStyle.None };
+        private readonly Label navEmpty = Theme.Label("", true);
+        private readonly Composer draft = new Composer { Multiline = true, AcceptsReturn = true, MaxLength = 4000, BorderStyle = BorderStyle.None };
         private readonly FlowLayoutPanel timeline = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, BackColor = Theme.Canvas };
         private readonly Panel thread = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Canvas };
         private readonly Timer hoverTimer = new Timer { Interval = 80 };
@@ -71,7 +79,6 @@ namespace Tongwang
         private bool hoverArmed = true;
         private bool expanded;
         private bool selecting;
-        private bool devices;
         private bool resizingMessages;
         private int modalDepth;
         private int hoverTicks;
@@ -113,13 +120,16 @@ namespace Tongwang
 
         private void MakeTab()
         {
-            var title = new Label { Text = "同网", ForeColor = Color.White, BackColor = Color.Transparent, Font = new Font(Font.FontFamily, 12, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
-            title.SetBounds(14, 4, 61, 38);
-            badge.SetBounds(76, 13, 37, 20);
+            var mark = BrandMark();
+            mark.SetBounds(9, 8, 30, 30);
+            var title = new Label { Text = "同网", ForeColor = Theme.Accent, BackColor = Color.Transparent, Font = new Font(Font.FontFamily, 12, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
+            title.SetBounds(43, 4, 48, 38);
+            badge.SetBounds(92, 13, 30, 20);
             badge.Visible = false;
+            tab.Controls.Add(mark);
             tab.Controls.Add(title);
             tab.Controls.Add(badge);
-            foreach (var interactive in new Control[] { tab, title, badge })
+            foreach (var interactive in new Control[] { tab, mark, title, badge })
             {
                 EnableDrag(interactive);
                 interactive.ContextMenuStrip = trayMenu;
@@ -127,30 +137,52 @@ namespace Tongwang
             }
         }
 
+        private Control BrandMark()
+        {
+            var mark = new Panel();
+            mark.Paint += delegate(object sender, PaintEventArgs e) {
+                int size = Math.Min(32, Math.Min(mark.Width, mark.Height));
+                e.Graphics.DrawIcon(Icon, new Rectangle((mark.Width - size) / 2, (mark.Height - size) / 2, size, size));
+            };
+            return mark;
+        }
+
         private void MakeFrame()
         {
+            var mark = BrandMark();
             var brand = Theme.Label("同网");
             brand.Font = new Font(Font.FontFamily, 14f, FontStyle.Bold);
-            brand.Margin = new Padding(12, 0, 0, 0);
-            var header = new TableLayoutPanel { Dock = DockStyle.Top, Height = 47, ColumnCount = 7, RowCount = 1, BackColor = Color.White, Padding = new Padding(0, 2, 8, 2) };
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
+            var header = new TableLayoutPanel { Dock = DockStyle.Top, Height = 54, ColumnCount = 6, RowCount = 1, BackColor = Color.White, Padding = new Padding(12, 0, 10, 0) };
+            header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 38));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach (var width in new[] { 82, 62, 60, 60, 2 }) header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
-            header.Controls.Add(brand, 0, 0);
-            header.Controls.Add(connection, 1, 0);
-            header.Controls.Add(skillButton, 2, 0);
-            header.Controls.Add(connectButton, 3, 0);
+            foreach (var width in new[] { 80, 76, 60 }) header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
+            header.Controls.Add(mark, 0, 0);
+            header.Controls.Add(brand, 1, 0);
+            header.Controls.Add(connection, 2, 0);
+            connection.Padding = new Padding(16, 0, 0, 0);
+            connection.Paint += delegate(object sender, PaintEventArgs e) {
+                bool online = healthy && (!onMesh || (snapshot != null && snapshot.network_ready));
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var brush = new SolidBrush(online ? Color.FromArgb(59, 137, 93) : Theme.Muted))
+                    e.Graphics.FillEllipse(brush, 2, (connection.Height - 7) / 2, 7, 7);
+            };
+            header.Controls.Add(findButton, 3, 0);
             header.Controls.Add(pinButton, 4, 0);
             var fold = Theme.Button("收起");
             header.Controls.Add(fold, 5, 0);
             foreach (Control item in header.Controls) item.Dock = DockStyle.Fill;
-            foreach (var item in new[] { skillButton, connectButton, pinButton, fold }) item.Margin = new Padding(3, 7, 3, 7);
+            foreach (var item in new[] { findButton, pinButton, fold }) item.Margin = new Padding(3, 11, 3, 11);
+            findButton.ForeColor = Theme.Accent;
+            EnableDrag(mark);
             EnableDrag(brand);
             EnableDrag(connection);
             fold.Click += delegate { SetPinned(false); Collapse(); };
 
             var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, 1, 0, 0), BackColor = Theme.Line };
-            body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 224));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 214));
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             body.Controls.Add(MakeSidebar(), 0, 0);
             body.Controls.Add(MakeConversation(), 1, 0);
@@ -160,65 +192,85 @@ namespace Tongwang
 
         private Control MakeSidebar()
         {
-            var sidebar = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 4, ColumnCount = 1, Margin = new Padding(0, 0, 1, 0), Padding = new Padding(10, 9, 10, 9), BackColor = Color.White };
-            sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 37));
-            sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 35));
+            var sidebar = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 5, ColumnCount = 1, Margin = new Padding(0, 0, 1, 0), Padding = new Padding(10, 11, 10, 10), BackColor = Color.White };
+            sidebar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 33));
+            sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 39));
+            sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
             sidebar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-            var tabs = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
-            tabs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            tabs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            tabs.Controls.Add(roomsButton, 0, 0);
-            tabs.Controls.Add(peopleButton, 1, 0);
-            roomsButton.Dock = peopleButton.Dock = DockStyle.Fill;
-            sidebar.Controls.Add(tabs, 0, 0);
-            search.Dock = DockStyle.Fill;
-            search.Margin = new Padding(3, 7, 3, 4);
-            search.AccessibleName = "搜索会话或人员";
-            sidebar.Controls.Add(search, 0, 1);
+            sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            var title = Theme.Label("会话");
+            title.Font = new Font(Font.FontFamily, 13, FontStyle.Bold);
+            title.Dock = DockStyle.Fill;
+            sidebar.Controls.Add(title, 0, 0);
+            startButton.AccessibleName = "发起会话";
+            startButton.Dock = DockStyle.Fill;
+            sidebar.Controls.Add(startButton, 0, 1);
+            var searchField = new InputSurface(true) { Dock = DockStyle.Fill, Padding = new Padding(28, 6, 8, 0), Margin = new Padding(3, 4, 3, 7) };
+            search.Dock = DockStyle.Top;
+            search.BackColor = Theme.Canvas;
+            search.SetHint("搜索会话");
+            searchField.Controls.Add(search);
+            searchField.Click += delegate { search.Focus(); };
+            sidebar.Controls.Add(searchField, 0, 2);
+            var list = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
             navigation.Dock = DockStyle.Fill;
             navigation.Margin = Padding.Empty;
-            navigation.AccessibleName = "会话或人员列表";
-            sidebar.Controls.Add(navigation, 0, 2);
-            groupButton.Dock = DockStyle.Fill;
-            sidebar.Controls.Add(groupButton, 0, 3);
+            navigation.AccessibleName = "会话列表";
+            navEmpty.Dock = DockStyle.Fill;
+            navEmpty.TextAlign = ContentAlignment.MiddleCenter;
+            list.Controls.Add(navigation);
+            list.Controls.Add(navEmpty);
+            sidebar.Controls.Add(list, 0, 3);
+            skillButton.Dock = DockStyle.Fill;
+            skillButton.AccessibleName = "下载 AI Skill";
+            skillButton.ForeColor = Theme.Accent;
+            sidebar.Controls.Add(skillButton, 0, 4);
             return sidebar;
         }
 
         private Control MakeConversation()
         {
             var pane = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = Color.White };
-            var heading = new TableLayoutPanel { Dock = DockStyle.Top, Height = 59, ColumnCount = 4, RowCount = 2, Padding = new Padding(12, 6, 10, 5), BackColor = Color.White };
+            var heading = new TableLayoutPanel { Dock = DockStyle.Top, Height = 65, ColumnCount = 4, RowCount = 2, Padding = new Padding(15, 5, 10, 5), BackColor = Color.White };
             heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 102));
-            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
-            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 85));
+            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
+            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 89));
+            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 41));
             heading.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
             heading.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
             roomTitle.Dock = roomCaption.Dock = DockStyle.Fill;
-            roomTitle.Font = new Font(Font.FontFamily, 12, FontStyle.Bold);
+            roomTitle.Font = new Font(Font.FontFamily, 13, FontStyle.Bold);
             roomCaption.Font = captionFont;
             heading.Controls.Add(roomTitle, 0, 0);
             heading.Controls.Add(roomCaption, 0, 1);
             heading.Controls.Add(copyRoom, 1, 0);
-            heading.Controls.Add(topicButton, 2, 0);
-            heading.Controls.Add(deleteButton, 3, 0);
-            heading.SetRowSpan(copyRoom, 2);
-            heading.SetRowSpan(topicButton, 2);
-            heading.SetRowSpan(deleteButton, 2);
-            copyRoom.Dock = topicButton.Dock = deleteButton.Dock = DockStyle.Fill;
-            copyRoom.Margin = topicButton.Margin = deleteButton.Margin = new Padding(3, 7, 3, 7);
+            heading.Controls.Add(aiToggle, 2, 0);
+            heading.Controls.Add(roomMore, 3, 0);
+            foreach (var action in new[] { copyRoom, aiToggle, roomMore })
+            {
+                heading.SetRowSpan(action, 2);
+                action.Dock = DockStyle.Fill;
+                action.Margin = new Padding(3, 11, 3, 11);
+            }
+            copyRoom.ForeColor = Theme.Accent;
+            tooltip.SetToolTip(copyRoom, "复制当前会话的识别信息，粘贴到本地 AI 对话。");
+            aiToggle.AccessibleName = "AI 接入";
+            roomMore.AccessibleName = "更多会话操作";
+            tooltip.SetToolTip(roomMore, roomMore.AccessibleName);
+            roomMenu.Items.Add(topicButton);
+            roomMenu.Items.Add(deleteButton);
             deleteButton.ForeColor = Theme.Red;
 
-            timeline.Padding = new Padding(8, 6, 4, 6);
+            timeline.Padding = new Padding(14, 9, 4, 8);
             thread.Controls.Add(timeline);
             placeholder.Dock = DockStyle.Fill;
             placeholder.TextAlign = ContentAlignment.MiddleCenter;
             placeholder.BackColor = Theme.Canvas;
             thread.Controls.Add(placeholder);
 
-            var compose = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 79, ColumnCount = 3, RowCount = 2, Padding = new Padding(8, 4, 8, 3) };
-            compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 53));
+            var compose = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 83, ColumnCount = 3, RowCount = 2, Padding = new Padding(11, 8, 11, 3) };
+            compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56));
             compose.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 64));
             compose.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -226,7 +278,23 @@ namespace Tongwang
             attachButton.Dock = draft.Dock = sendButton.Dock = DockStyle.Fill;
             draft.AccessibleName = "输入消息";
             compose.Controls.Add(attachButton, 0, 0);
-            compose.Controls.Add(draft, 1, 0);
+            var input = new InputSurface(false) { Dock = DockStyle.Fill, Margin = new Padding(4, 3, 4, 3), Padding = new Padding(8, 6, 6, 4) };
+            draft.BackColor = Theme.Canvas;
+            draft.ForeColor = Theme.Ink;
+            input.Controls.Add(draft);
+            var cue = Theme.Label("输入消息…", true);
+            cue.Dock = DockStyle.Fill;
+            cue.BackColor = Theme.Canvas;
+            cue.TextAlign = ContentAlignment.TopLeft;
+            input.Controls.Add(cue);
+            cue.BringToFront();
+            EventHandler updateCue = delegate { cue.Visible = draft.TextLength == 0 && !draft.Focused; };
+            draft.TextChanged += updateCue;
+            draft.GotFocus += updateCue;
+            draft.LostFocus += updateCue;
+            cue.Click += delegate { draft.Focus(); };
+            input.Click += delegate { draft.Focus(); };
+            compose.Controls.Add(input, 1, 0);
             compose.Controls.Add(sendButton, 2, 0);
             operationNote.Dock = DockStyle.Fill;
             operationNote.Font = captionFont;
@@ -235,8 +303,54 @@ namespace Tongwang
 
             pane.Controls.Add(thread);
             pane.Controls.Add(compose);
+            MakeAiDetails();
+            pane.Controls.Add(aiDetails);
             pane.Controls.Add(heading);
             return pane;
+        }
+
+        private void MakeAiDetails()
+        {
+            aiDetails.Dock = DockStyle.Top;
+            aiDetails.Height = 96;
+            aiDetails.BackColor = Theme.Pale;
+            aiDetails.Padding = new Padding(16, 7, 15, 6);
+            aiDetails.ColumnCount = 4;
+            aiDetails.RowCount = 3;
+            aiDetails.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 73));
+            aiDetails.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 53));
+            aiDetails.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 73));
+            aiDetails.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 47));
+            foreach (var height in new[] { 28, 28, 25 }) aiDetails.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+            aiDetails.Controls.Add(Theme.Label("当前会话", true), 0, 0);
+            aiDetails.Controls.Add(aiRoom, 1, 0);
+            aiDetails.Controls.Add(Theme.Label("发言身份", true), 2, 0);
+            aiDetails.Controls.Add(aiIdentity, 3, 0);
+            aiDetails.Controls.Add(Theme.Label("会话标识", true), 0, 1);
+            aiReference.AccessibleName = "当前会话标识";
+            aiReference.BackColor = Theme.Pale;
+            aiReference.ForeColor = Theme.Accent;
+            aiReference.Font = new Font("Consolas", 9f);
+            aiDetails.Controls.Add(aiReference, 1, 1);
+            aiDetails.SetColumnSpan(aiReference, 3);
+            var hint = Theme.Label("复制标识后，粘贴到装有同网 Skill 的本地 AI 对话。", true);
+            hint.Font = captionFont;
+            aiDetails.Controls.Add(hint, 0, 2);
+            aiDetails.SetColumnSpan(hint, 4);
+            foreach (Control item in aiDetails.Controls) item.Dock = DockStyle.Fill;
+            aiReference.Dock = DockStyle.None;
+            aiReference.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            ShowAiDetails(false);
+        }
+
+        private void ShowAiDetails(bool show)
+        {
+            aiExpanded = show;
+            aiDetails.Visible = show;
+            aiToggle.Text = show ? "AI 接入 ▴" : "AI 接入 ▾";
+            aiToggle.BackColor = show ? Theme.Action : Color.White;
+            aiToggle.ForeColor = Theme.Accent;
+            aiToggle.AccessibleDescription = show ? "收起当前会话的 AI 接入详情" : "展开当前会话的 AI 接入详情";
         }
 
         private void MakeTray()
@@ -248,6 +362,7 @@ namespace Tongwang
             trayMenu.Items.Add(trayPin);
             trayPin.Click += delegate { SetPinned(!pinned); if (pinned) Expand(true); };
             trayMenu.Items.Add("自动加入局域网", null, async delegate { Expand(true); await ConnectLocalAsync(false); });
+            trayMenu.Items.Add(connectButton);
             trayMenu.Items.Add("旧版主机连接", null, async delegate { Expand(true); await ChangeConnectionAsync(); });
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add("退出同网", null, delegate { Close(); });
@@ -273,6 +388,8 @@ namespace Tongwang
             SizeChanged += delegate { AdjustRegion(); };
             connectButton.Click += async delegate { await ConnectLocalAsync(true); };
             copyRoom.Click += delegate { if (SelectedRoom != null) CopyText(SelectedRoom.ai_ref, "会话识别信息已复制，可粘贴给 AI。"); };
+            aiToggle.Click += delegate { ShowAiDetails(!aiExpanded); };
+            roomMore.Click += delegate { roomMenu.Show(roomMore, new Point(0, roomMore.Height)); };
             skillButton.Click += delegate
             {
                 using (var picker = new SaveFileDialog { Title = "下载同网 AI Skill", FileName = "tongwang-skill.zip", Filter = "Skill 压缩包|*.zip" })
@@ -283,10 +400,9 @@ namespace Tongwang
                 }
             };
             pinButton.Click += delegate { SetPinned(!pinned); };
-            roomsButton.Click += delegate { UseDevices(false); };
-            peopleButton.Click += delegate { UseDevices(true); };
-            groupButton.Click += async delegate { await NewGroupAsync(); };
-            topicButton.Click += async delegate { await OpenPeerAsync(Peer(SelectedRoom)); };
+            findButton.Click += async delegate { await FindPersonAsync(); };
+            startButton.Click += async delegate { await StartRoomAsync(null); };
+            topicButton.Click += async delegate { await StartRoomAsync(Peer(SelectedRoom)); };
             deleteButton.Click += async delegate { await DeleteRoomAsync(); };
             older.Click += async delegate { await ReadOlderAsync(); };
             sendButton.Click += async delegate { await SendDraftAsync(); };
@@ -295,19 +411,7 @@ namespace Tongwang
             navigation.DrawItem += DrawNavigation;
             navigation.SelectedIndexChanged += delegate
             {
-                if (!selecting && !devices && navigation.SelectedItem is NavItem) SelectRoom(((NavItem)navigation.SelectedItem).Id, false);
-            };
-            navigation.MouseClick += async delegate(object sender, MouseEventArgs args)
-            {
-                int index = navigation.IndexFromPoint(args.Location);
-                if (devices && index >= 0 && args.Button == MouseButtons.Left)
-                    await OpenPeerAsync(People.FirstOrDefault(person => person.id == ((NavItem)navigation.Items[index]).Id));
-            };
-            navigation.KeyDown += async delegate(object sender, KeyEventArgs args)
-            {
-                if (args.KeyCode != Keys.Enter || !devices || !(navigation.SelectedItem is NavItem)) return;
-                args.SuppressKeyPress = true;
-                await OpenPeerAsync(People.FirstOrDefault(person => person.id == ((NavItem)navigation.SelectedItem).Id));
+                if (!selecting && navigation.SelectedItem is NavItem) SelectRoom(((NavItem)navigation.SelectedItem).Id, false);
             };
             draft.TextChanged += delegate { DraftChanged(); };
             draft.KeyDown += async delegate(object sender, KeyEventArgs args)
@@ -318,7 +422,8 @@ namespace Tongwang
             };
             KeyDown += delegate(object sender, KeyEventArgs args)
             {
-                if (args.KeyCode != Keys.Escape || modalDepth != 0) return;
+                if (args.KeyCode != Keys.Escape || modalDepth != 0 || roomMenu.Visible) return;
+                if (aiExpanded) { ShowAiDetails(false); aiToggle.Focus(); args.SuppressKeyPress = true; return; }
                 SetPinned(false);
                 Collapse();
                 args.SuppressKeyPress = true;
@@ -330,7 +435,7 @@ namespace Tongwang
 
         private void HoverTick()
         {
-            if (dragStart.HasValue || modalDepth > 0 || trayMenu.Visible) return;
+            if (dragStart.HasValue || modalDepth > 0 || trayMenu.Visible || roomMenu.Visible) return;
             bool inside = Bounds.Contains(Cursor.Position);
             if (!expanded)
             {
@@ -431,25 +536,15 @@ namespace Tongwang
             }
         }
 
-        private void UseDevices(bool enabled)
-        {
-            devices = enabled;
-            roomsButton.BackColor = devices ? Color.White : Theme.Green;
-            roomsButton.ForeColor = devices ? Theme.Green : Color.White;
-            peopleButton.BackColor = devices ? Theme.Green : Color.White;
-            peopleButton.ForeColor = devices ? Color.White : Theme.Green;
-            if (search.TextLength > 0) search.Clear();
-            RebuildNavigation();
-        }
-
         private void RebuildNavigation()
         {
             string query = search.Text.Trim();
-            IEnumerable<NavItem> rows = devices
-                ? People.OrderByDescending(person => person.online).ThenBy(person => person.name).Select(person => new NavItem(person.id, person.name, LanAddress.Display(person.ip, InviteAddress) + (person.online ? "  ·  在线" : "  ·  离线"), 0))
-                : Rooms.Select(room => new NavItem(room.id, DisplayRoom(room), PreviewRoom(room), room.unread));
+            var rows = Rooms.Select(room => new NavItem(room.id, DisplayRoom(room), PreviewRoom(room), room.unread));
             var filtered = rows.Where(row => (row.Title + " " + row.Detail).IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0).ToArray();
-            var key = (devices ? "D" : "R") + activeRoom + "|" + String.Join("\x1e", filtered.Select(item => item.Key));
+            var key = activeRoom + "|" + String.Join("\x1e", filtered.Select(item => item.Key));
+            navEmpty.Text = query.Length > 0 ? "没有匹配的会话" : "点击「发起会话」开始聊天";
+            navEmpty.Visible = filtered.Length == 0;
+            if (navEmpty.Visible) navEmpty.BringToFront();
             if (key == navKey) return;
             navKey = key;
             selecting = true;
@@ -459,11 +554,8 @@ namespace Tongwang
             {
                 navigation.Items.Clear();
                 navigation.Items.AddRange(filtered);
-                if (!devices)
-                {
-                    int index = Array.FindIndex(filtered, item => item.Id == activeRoom);
-                    if (index >= 0) navigation.SelectedIndex = index;
-                }
+                int index = Array.FindIndex(filtered, item => item.Id == activeRoom);
+                if (index >= 0) navigation.SelectedIndex = index;
                 if (filtered.Length > 0) navigation.TopIndex = Math.Min(priorTop, filtered.Length - 1);
             }
             finally { navigation.EndUpdate(); selecting = false; }
@@ -475,19 +567,32 @@ namespace Tongwang
             var item = (NavItem)navigation.Items[args.Index];
             var box = args.Bounds;
             bool chosen = (args.State & DrawItemState.Selected) != 0;
-            using (var surface = new SolidBrush(chosen ? Theme.Pale : Color.White)) args.Graphics.FillRectangle(surface, box);
-            var avatar = new Rectangle(box.X + 7, box.Y + 10, 31, 34);
-            using (var ink = new SolidBrush(Theme.Pale)) args.Graphics.FillEllipse(ink, avatar);
-            string initial = String.IsNullOrEmpty(item.Title) ? "·" : System.Globalization.StringInfo.GetNextTextElement(item.Title);
-            TextRenderer.DrawText(args.Graphics, initial, titleFont, avatar, Theme.Green, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            var bounds = new Rectangle(box.X + 46, box.Y + 7, Math.Max(48, box.Width - (item.Unread > 0 ? 82 : 51)), 21);
+            args.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            args.Graphics.FillRectangle(Brushes.White, box);
+            if (chosen) using (var shape = Theme.Rounded(new Rectangle(box.X + 1, box.Y + 2, box.Width - 2, box.Height - 4), 8))
+            using (var fill = new SolidBrush(Theme.Pale)) args.Graphics.FillPath(fill, shape);
+            int x = box.X + 12, y = box.Y + 16;
+            using (var icon = new GraphicsPath())
+            using (var pen = new Pen(chosen ? Theme.Accent : Theme.Muted, 1.6f))
+            {
+                icon.AddArc(x, y, 8, 8, 180, 90);
+                icon.AddArc(x + 11, y, 8, 8, 270, 90);
+                icon.AddArc(x + 11, y + 6, 8, 8, 0, 90);
+                icon.AddLine(x + 8, y + 14, x + 4, y + 17);
+                icon.AddLine(x + 4, y + 17, x + 4, y + 14);
+                icon.AddArc(x, y + 6, 8, 8, 90, 90);
+                icon.CloseFigure();
+                pen.LineJoin = LineJoin.Round;
+                args.Graphics.DrawPath(pen, icon);
+            }
+            var bounds = new Rectangle(box.X + 39, box.Y + 7, Math.Max(48, box.Width - (item.Unread > 0 ? 75 : 44)), 21);
             TextRenderer.DrawText(args.Graphics, item.Title, titleFont, bounds, Theme.Ink, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter);
             bounds.Y += 21;
             TextRenderer.DrawText(args.Graphics, item.Detail, captionFont, bounds, Theme.Muted, TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter);
             if (item.Unread > 0)
             {
                 var counter = new Rectangle(box.Right - 33, box.Y + 17, 30, 20);
-                using (var ink = new SolidBrush(Theme.Green)) args.Graphics.FillEllipse(ink, counter);
+                using (var ink = new SolidBrush(Theme.Accent)) args.Graphics.FillEllipse(ink, counter);
                 TextRenderer.DrawText(args.Graphics, CountText(item.Unread), captionFont, counter, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
             if ((args.State & DrawItemState.Focus) != 0) args.DrawFocusRectangle();
@@ -586,6 +691,7 @@ namespace Tongwang
             tray.Visible = false;
             tray.Dispose();
             trayMenu.Dispose();
+            roomMenu.Dispose();
             tooltip.Dispose();
             ReleaseConnection();
             captionFont.Dispose();
@@ -604,6 +710,61 @@ namespace Tongwang
         }
     }
 
+    internal sealed class InputSurface : Panel
+    {
+        private readonly bool searchIcon;
+
+        internal InputSurface(bool searchIcon)
+        {
+            this.searchIcon = searchIcon;
+            BackColor = Theme.Canvas;
+            DoubleBuffered = true;
+            ResizeRedraw = true;
+            Enter += delegate { Invalidate(); };
+            Leave += delegate { Invalidate(); };
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Parent == null ? Color.White : Parent.BackColor);
+            if (Width < 3 || Height < 3) return;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var path = Theme.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), 7))
+            using (var brush = new SolidBrush(BackColor))
+            using (var pen = new Pen(ContainsFocus ? Theme.Accent : Theme.Line))
+            {
+                e.Graphics.FillPath(brush, path);
+                e.Graphics.DrawPath(pen, path);
+            }
+            if (searchIcon) using (var pen = new Pen(Theme.Muted, 1.4f))
+            {
+                int top = (Height - 12) / 2;
+                e.Graphics.DrawEllipse(pen, 9, top, 8, 8);
+                e.Graphics.DrawLine(pen, 16, top + 7, 21, top + 12);
+            }
+        }
+    }
+
+    internal sealed class SearchBox : TextBox
+    {
+        private string cue;
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr wParam, string text);
+
+        internal void SetHint(string hint)
+        {
+            cue = hint;
+            if (String.IsNullOrEmpty(AccessibleName)) AccessibleName = hint;
+            if (IsHandleCreated) SendMessage(Handle, 0x1501, new IntPtr(1), hint);
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            if (cue != null) SendMessage(Handle, 0x1501, new IntPtr(1), cue);
+        }
+    }
+
     internal sealed class Composer : TextBox
     {
         internal bool Composing { get; private set; }
@@ -618,6 +779,7 @@ namespace Tongwang
     internal sealed class MessageCard : Panel
     {
         private readonly Label sender;
+        private readonly Label senderAvatar;
         private readonly Control bubble;
         private readonly bool own;
         private readonly ContextMenuStrip context;
@@ -630,6 +792,13 @@ namespace Tongwang
             Margin = new Padding(4, 2, 4, 7);
             sender = Theme.Label((own ? "你" : message.sender) + "  " + DateTimeOffset.FromUnixTimeSeconds(message.created_at).LocalDateTime.ToString("MM-dd HH:mm"), true);
             sender.Font = detailFont;
+            if (!own)
+            {
+                senderAvatar = new BubbleLabel { Text = String.IsNullOrEmpty(message.sender) ? "·" : System.Globalization.StringInfo.GetNextTextElement(message.sender),
+                    Font = bodyFont, ForeColor = Theme.Accent, BackColor = Theme.Action, CornerRadius = 15,
+                    TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false };
+                Controls.Add(senderAvatar);
+            }
             if (message.file_name != null)
             {
                 var file = Theme.Button("↓  " + message.file_name + "  ·  " + SizeText(message.file_size ?? 0));
@@ -640,11 +809,9 @@ namespace Tongwang
             }
             else
             {
-                var messageBody = Theme.Label(message.body ?? "");
-                messageBody.AutoEllipsis = false;
-                messageBody.Font = bodyFont;
-                messageBody.Padding = new Padding(9, 5, 9, 5);
-                messageBody.BackColor = own ? Theme.Pale : Color.White;
+                var messageBody = new BubbleLabel { Text = message.body ?? "", Font = bodyFont,
+                    ForeColor = Theme.Ink, BackColor = own ? Theme.Action : Color.White,
+                    TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, Padding = new Padding(9, 5, 9, 5) };
                 bubble = messageBody;
                 context = new ContextMenuStrip();
                 context.Items.Add("复制消息", null, delegate { if (CopyClicked != null) CopyClicked(this, EventArgs.Empty); });
@@ -657,17 +824,33 @@ namespace Tongwang
         internal void Fit(int width)
         {
             bool file = bubble is Button;
-            int max = Math.Min(500, Math.Max(110, width * 4 / 5));
+            int left = own ? 2 : 38;
+            int max = Math.Min(width - left, Math.Min(500, Math.Max(80, width * 4 / 5)));
             var measured = TextRenderer.MeasureText(bubble.Text, bubble.Font, new Size(Math.Max(60, max - 20), 20000),
                 TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
             int bubbleWidth = Math.Min(max, Math.Max(file ? 170 : 54, measured.Width + 21));
             int bubbleHeight = file ? 37 : Math.Max(30, measured.Height + 14);
-            int x = own ? width - bubbleWidth - 2 : 2;
+            int x = own ? width - bubbleWidth - 2 : left;
             Size = new Size(width, bubbleHeight + 23);
-            var captionWidth = Math.Min(width - 3, Math.Max(170, bubbleWidth));
+            if (senderAvatar != null) senderAvatar.SetBounds(2, 6, 29, 29);
+            var captionWidth = Math.Min(width - left, Math.Max(170, bubbleWidth));
             sender.TextAlign = own ? ContentAlignment.MiddleRight : ContentAlignment.MiddleLeft;
-            sender.SetBounds(own ? width - captionWidth - 2 : 2, 0, captionWidth, 21);
+            sender.SetBounds(own ? width - captionWidth - 2 : left, 0, captionWidth, 21);
             bubble.SetBounds(x, 22, bubbleWidth, bubbleHeight);
+        }
+
+        private sealed class BubbleLabel : Label
+        {
+            internal int CornerRadius = 8;
+
+            protected override void OnPaintBackground(PaintEventArgs e)
+            {
+                e.Graphics.Clear(Parent == null ? Theme.Canvas : Parent.BackColor);
+                if (Width < 3 || Height < 3) return;
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var shape = Theme.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), CornerRadius))
+                using (var brush = new SolidBrush(BackColor)) e.Graphics.FillPath(brush, shape);
+            }
         }
 
         private static string SizeText(long count)

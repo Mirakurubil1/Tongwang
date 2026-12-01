@@ -35,12 +35,12 @@ def compile_executable(output, sources, icon, *options, console=False):
 def make_icon(path):
     image = Image.new("RGBA", (256, 256))
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((12, 12, 244, 244), radius=56, fill="#215d46")
-    draw.rounded_rectangle((63, 70, 193, 165), radius=26, outline="white", width=10)
-    draw.rectangle((83, 155, 112, 172), fill="#215d46")
-    draw.line([(89, 156), (89, 185), (117, 161)], fill="white", width=10, joint="curve")
+    draw.rounded_rectangle((12, 12, 244, 244), radius=56, fill="#e3dcff")
+    draw.rounded_rectangle((63, 70, 193, 165), radius=26, outline="#4d3b82", width=10)
+    draw.rectangle((83, 155, 112, 172), fill="#e3dcff")
+    draw.line([(89, 156), (89, 185), (117, 161)], fill="#4d3b82", width=10, joint="curve")
     for x in (99, 128, 157):
-        draw.ellipse((x - 5, 112, x + 5, 122), fill="white")
+        draw.ellipse((x - 5, 112, x + 5, 122), fill="#4d3b82")
     image.save(path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
 
 

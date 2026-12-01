@@ -47,6 +47,7 @@ namespace Tongwang
         private ChatApi api;
         private ChatApi refreshing;
         private ChatState snapshot;
+        private PeopleDialog peopleDialog;
         private string origin;
         private bool localHost;
         private bool onMesh;
@@ -85,8 +86,8 @@ namespace Tongwang
         {
             var other = Peer(room);
             string message = room.file_name != null ? "文件 · " + room.file_name : room.body;
-            string detail = other == null ? (room.kind == "group" ? "群聊" : "私聊") : other.name;
-            return String.IsNullOrWhiteSpace(message) ? detail : detail + " · " + message.Replace('\r', ' ').Replace('\n', ' ');
+            string preview = String.IsNullOrWhiteSpace(message) ? "暂无消息" : message.Replace('\r', ' ').Replace('\n', ' ');
+            return other != null && !String.IsNullOrEmpty(room.name) ? other.name + " · " + preview : preview;
         }
 
         private async Task ChangeConnectionAsync()
@@ -222,6 +223,7 @@ namespace Tongwang
                 var incoming = await current.StateAsync(roomId, after, 0);
                 if (api != current || IsDisposed || connecting) return;
                 snapshot = incoming;
+                if (peopleDialog != null) peopleDialog.SetPeople(People);
                 healthy = true;
                 connection.Text = onMesh ? (incoming.me.name + (incoming.network_ready ? "  ·  局域网在线" : "  ·  等待局域网")) :
                     localHost ? (InviteAddress ?? "旧版主机") : (incoming.me.name + "  ·  " + origin.Replace("http://", ""));
@@ -272,9 +274,9 @@ namespace Tongwang
                 BeginInvoke((Action)(async delegate { await RefreshAsync(); }));
         }
 
-        private void SelectRoom(long roomId, bool switchTab)
+        private void SelectRoom(long roomId, bool reveal)
         {
-            if (switchTab) UseDevices(false);
+            if (reveal && search.TextLength > 0) search.Clear();
             if (roomId != activeRoom || roomId == 0)
             {
                 activeRoom = roomId;
@@ -309,9 +311,16 @@ namespace Tongwang
             bool available = api != null && healthy && !connecting;
             bool writable = available && room != null && roomLoaded && !busy;
             skillButton.Enabled = node.Root != null;
-            copyRoom.Enabled = room != null && !String.IsNullOrEmpty(room.ai_ref);
+            bool hasReference = room != null && !String.IsNullOrEmpty(room.ai_ref);
+            copyRoom.Visible = aiToggle.Visible = hasReference;
+            if (!hasReference && aiExpanded) ShowAiDetails(false);
+            aiRoom.Text = hasReference ? DisplayRoom(room) : "";
+            aiIdentity.Text = hasReference ? snapshot.me.name : "";
+            string reference = hasReference ? room.ai_ref : "";
+            if (aiReference.Text != reference) aiReference.Text = reference;
+            roomMore.Visible = room != null;
             connectButton.Enabled = !busy && !connecting;
-            groupButton.Enabled = available && !busy && People.Length > 0;
+            findButton.Enabled = startButton.Enabled = available && !busy;
             deleteButton.Visible = room != null;
             deleteButton.Enabled = writable;
             topicButton.Visible = other != null;
@@ -324,7 +333,7 @@ namespace Tongwang
             roomCaption.Text = room == null ? "" : other == null ? (room.members == null ? "群聊" : room.members.Length + " 位成员 · 群聊")
                 : ((String.IsNullOrEmpty(room.name) ? "私聊" : other.name) + "  ·  " + LanAddress.Display(other.ip, InviteAddress) + (other.online ? "  ·  在线" : "  ·  离线"));
             placeholder.Text = api == null ? "设置昵称后，同网会自动发现局域网里的人员。"
-                : activeRoom == 0 ? "在「人员」里选择一个人，打开私聊或新建话题。"
+                : activeRoom == 0 ? "从左侧选择会话，或点「发起会话」开始聊天。"
                 : roomLoaded ? "还没有消息，打个招呼吧。" : "正在读取会话…";
         }
 
@@ -358,31 +367,38 @@ namespace Tongwang
             if (!IsDisposed) await RefreshAsync();
         }
 
-        private async Task OpenPeerAsync(Person other)
+        private DialogResult ShowPeopleDialog(PeopleDialog dialog)
         {
-            if (other == null || !healthy || connecting || busy) return;
-            var choices = Rooms.Where(room => room.kind == "direct" && room.members != null && room.members.Contains(other.id)).ToArray();
-            using (var dialog = new TopicDialog(other, choices))
-            {
-                if (OpenDialog(() => dialog.ShowDialog(this)) != DialogResult.OK) return;
-                if (dialog.SelectedId > 0) SelectRoom(dialog.SelectedId, true);
-                else
-                {
-                    string caption = dialog.NewTopic;
-                    await WorkAsync(async current => SelectRoom(await current.OpenDirectAsync(other.id, caption), true));
-                }
-            }
+            peopleDialog = dialog;
+            try { dialog.SetPeople(People); return OpenDialog(() => dialog.ShowDialog(this)); }
+            finally { peopleDialog = null; }
         }
 
-        private async Task NewGroupAsync()
+        private async Task FindPersonAsync()
         {
-            if (!healthy || connecting || busy || People.Length == 0) return;
-            using (var dialog = new GroupDialog(People, InviteAddress))
+            if (!healthy || connecting || busy) return;
+            Person person;
+            using (var dialog = new FindPersonDialog())
             {
-                if (OpenDialog(() => dialog.ShowDialog(this)) != DialogResult.OK) return;
-                string title = dialog.GroupTitle;
-                long[] members = dialog.People;
-                await WorkAsync(async current => SelectRoom(await current.MakeGroupAsync(title, members), true));
+                if (ShowPeopleDialog(dialog) != DialogResult.OK) return;
+                person = dialog.SelectedPerson;
+            }
+            if (person != null) await StartRoomAsync(person);
+        }
+
+        private async Task StartRoomAsync(Person person)
+        {
+            if (!healthy || connecting || busy || snapshot == null) return;
+            using (var dialog = new StartRoomDialog(person, Rooms, snapshot.me.name))
+            {
+                if (ShowPeopleDialog(dialog) != DialogResult.OK) return;
+                await WorkAsync(async current =>
+                {
+                    long id = dialog.IsGroup
+                        ? await current.MakeGroupAsync(dialog.GroupName, dialog.MemberIds)
+                        : await current.OpenDirectAsync(dialog.PersonId, dialog.TopicName);
+                    SelectRoom(id, true);
+                });
             }
         }
 

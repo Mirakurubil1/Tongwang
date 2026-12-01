@@ -91,6 +91,16 @@ internal static class VerifyPortable
                     }
                     if (step == 3 && (bool)type.GetField("roomLoaded",flags).GetValue(window))
                     {
+                        type.GetMethod("Expand",flags).Invoke(window,new object[]{false});
+                        var find = (Button)type.GetField("findButton",flags).GetValue(window);
+                        var start = (Button)type.GetField("startButton",flags).GetValue(window);
+                        Check(find.Visible && find.Parent.ClientRectangle.Contains(find.Bounds), "Find people is clipped in the title bar");
+                        Check(start.Visible && start.Parent.ClientRectangle.Contains(start.Bounds), "Start conversation is clipped in the sidebar");
+                        var reference = (TextBox)type.GetField("aiReference",flags).GetValue(window);
+                        var toggle = (Button)type.GetField("aiToggle",flags).GetValue(window);
+                        Check(!reference.Visible, "AI details opened automatically in the float");
+                        toggle.PerformClick();
+                        Check(reference.Visible && reference.Text == roomRef, "AI details did not reveal the selected room reference");
                         Check(((Button)type.GetField("copyRoom",flags).GetValue(window)).Enabled, "Copy reference unavailable in chat");
                         Check(((Button)type.GetField("skillButton",flags).GetValue(window)).Enabled, "Skill download unavailable");
                         Check(Cli(root,data,"whoami --json").Contains("桌面验收"), "GUI did not share identity with packaged CLI");
