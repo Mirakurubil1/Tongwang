@@ -1,0 +1,6 @@
+/outputs/
+/tongwang/data/
+/tongwang-build-*/
+__pycache__/
+*.py[cod]
+.venv/

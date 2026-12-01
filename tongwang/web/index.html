@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f6f8f6">
+  <title>同网 · 局域网聊天</title>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <section id="gate" class="gate">
+    <div class="welcome">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i class="icon icon-chat"></i></span><span>同网</span></div>
+      <h1>加入局域网聊天</h1>
+      <p>输入昵称，让同一局域网里的伙伴找到你。</p>
+      <form id="join-form">
+        <label for="nickname">你的昵称</label>
+        <input id="nickname" name="name" maxlength="24" required autocomplete="nickname" placeholder="例如：小陈">
+        <button class="primary join-button" type="submit">进入同网 <span aria-hidden="true">→</span></button>
+        <p id="join-error" class="form-error" role="alert" hidden></p>
+      </form>
+    </div>
+  </section>
+
+  <main id="workspace" class="workspace" hidden>
+    <aside id="sidebar" class="sidebar" aria-label="聊天导航">
+      <div class="sidebar-header">
+        <div class="brand"><span class="brand-mark" aria-hidden="true"><i class="icon icon-chat"></i></span><span>同网<small>局域网聊天</small></span></div>
+        <button id="new-group" class="icon-button create" type="button" title="新建群聊" aria-label="新建群聊"><i class="icon icon-plus" aria-hidden="true"></i></button>
+      </div>
+      <div class="sidebar-controls">
+        <div class="navigation" aria-label="切换列表">
+          <button id="room-tab" type="button" aria-pressed="true">会话</button>
+          <button id="device-tab" type="button" aria-pressed="false">设备 <span id="online-count" class="counter">0</span></button>
+        </div>
+        <div class="search"><i class="icon icon-search" aria-hidden="true"></i><input id="search" type="search" aria-label="搜索会话" placeholder="搜索会话"></div>
+      </div>
+      <div id="navigation-list" class="navigation-list" aria-label="会话列表"></div>
+      <div class="profile">
+        <span id="my-avatar" class="avatar"></span>
+        <div class="profile-text"><strong id="my-name"></strong><span id="my-ip"></span></div>
+        <span id="connection" class="connection" role="status"><i></i><span>已连接</span></span>
+        <button id="copy-mobile" class="icon-button copy-mobile" type="button" title="复制连接地址" aria-label="复制连接地址"><i class="icon icon-copy" aria-hidden="true"></i></button>
+      </div>
+    </aside>
+
+    <section id="stage" class="stage" aria-label="聊天内容">
+      <div id="empty" class="empty">
+        <div class="empty-illustration" aria-hidden="true"><i class="icon icon-chat"></i><span></span></div>
+        <h1>选择一个会话</h1>
+        <p>在设备列表里发起私聊，或创建一个群聊。</p>
+        <button id="show-devices" class="secondary" type="button">查看设备 <span aria-hidden="true">→</span></button>
+        <div class="invite">
+          <span>同网设备访问</span>
+          <button id="copy-address" type="button" class="address"><span id="entry-address"></span><i class="icon icon-copy" aria-hidden="true"></i></button>
+        </div>
+      </div>
+
+      <section id="conversation" class="conversation" aria-label="当前会话" hidden>
+        <header class="conversation-header">
+          <button id="back" class="icon-button back" type="button" aria-label="返回会话列表"><span aria-hidden="true">‹</span></button>
+          <span id="room-avatar" class="avatar"></span>
+          <div class="conversation-heading"><h1 id="room-name"></h1><p id="room-detail"></p></div>
+          <button id="delete-room" class="icon-button delete-button" type="button" title="删除会话" aria-label="删除会话"><i class="icon icon-trash" aria-hidden="true"></i></button>
+        </header>
+        <div id="timeline" class="timeline" tabindex="0" aria-label="聊天记录">
+          <div class="timeline-inner">
+            <button id="older" class="older" type="button" hidden>查看更早的消息</button>
+            <div id="thread-empty" class="thread-empty" hidden>还没有消息，打个招呼吧。</div>
+            <div id="messages" aria-live="polite" aria-relevant="additions"></div>
+          </div>
+        </div>
+        <div class="composer-wrap">
+          <form id="composer" class="composer">
+            <input id="file-input" type="file" hidden>
+            <button id="attach" class="icon-button attach" type="button" title="传文件（单个最多 100 MB）" aria-label="传文件"><i class="icon icon-plus" aria-hidden="true"></i></button>
+            <textarea id="draft" rows="1" maxlength="4000" aria-label="消息" placeholder="写下你的消息…"></textarea>
+            <button id="send" class="primary send" type="submit" disabled>发送 <span aria-hidden="true">↑</span></button>
+          </form>
+          <p id="composer-note" class="composer-note" role="status">Enter 发送 · Shift + Enter 换行</p>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <dialog id="group-dialog" aria-labelledby="group-title">
+    <form id="group-form" class="dialog-content">
+      <div class="dialog-heading"><h2 id="group-title">新建群聊</h2><button class="icon-button close" type="button" data-close aria-label="关闭">×</button></div>
+      <label for="group-name">群聊名称</label>
+      <input id="group-name" maxlength="36" placeholder="例如：项目小组" required>
+      <p class="field-label" id="group-members-label">选择成员</p>
+      <div id="group-members" class="group-members" role="group" aria-labelledby="group-members-label"></div>
+      <p id="group-error" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button type="button" class="secondary" data-close>取消</button><button id="create-group" class="primary" type="submit" disabled>创建群聊</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="delete-dialog" aria-labelledby="delete-title">
+    <form id="delete-form" class="dialog-content">
+      <div class="dialog-heading"><h2 id="delete-title">删除会话？</h2><button class="icon-button close" type="button" data-close aria-label="关闭">×</button></div>
+      <p id="delete-explanation" class="dialog-description"></p>
+      <p id="delete-error" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button type="button" class="secondary" data-close autofocus>取消</button><button id="confirm-delete" type="submit" class="danger">删除会话</button></div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
