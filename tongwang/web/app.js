@@ -200,6 +200,7 @@ function renderNavigation() {
 }
 
 function updateHeader(room) {
+  $("copy-room").hidden = !room.ai_ref;
   const title = roomName(room);
   const group = room.kind === "group";
   const peer = group ? null : peerFor(room);
@@ -305,6 +306,9 @@ function renderMessages(messages, previous = null, replace = false) {
 
 function displayState(data, requestedAfter) {
   state.me = data.me;
+  $("skill-download").hidden = !data.local_mesh;
+  document.querySelector(".invite").hidden = Boolean(data.local_mesh);
+  $("copy-mobile").hidden = Boolean(data.local_mesh);
   state.people = data.people;
   state.rooms = data.rooms;
   state.entry = ["localhost", "127.0.0.1"].includes(location.hostname) ? data.entry || location.origin : location.origin;
@@ -622,8 +626,7 @@ async function deleteRoom(event) {
   }
 }
 
-async function copyAddress() {
-  const address = state.entry;
+async function copyValue(address, label) {
   let copied = false;
   try {
     if (navigator.clipboard) {
@@ -648,7 +651,7 @@ async function copyAddress() {
       node.remove();
     }
   }
-  toast(copied ? "连接地址已复制。" : `连接地址：${address}`);
+  toast(copied ? `${label}已复制。` : address);
 }
 
 $("join-form").addEventListener("submit", async (event) => {
@@ -669,8 +672,12 @@ $("room-tab").addEventListener("click", () => navigation("rooms"));
 $("device-tab").addEventListener("click", () => navigation("people"));
 $("show-devices").addEventListener("click", () => { navigation("people"); $("device-tab").focus(); });
 $("search").addEventListener("input", renderNavigation);
-$("copy-address").addEventListener("click", copyAddress);
-$("copy-mobile").addEventListener("click", copyAddress);
+$("copy-address").addEventListener("click", () => copyValue(state.entry, "连接地址"));
+$("copy-mobile").addEventListener("click", () => copyValue(state.entry, "连接地址"));
+$("copy-room").addEventListener("click", () => {
+  const room = state.rooms.find(item => item.id === state.roomId);
+  if (room?.ai_ref) copyValue(room.ai_ref, "会话识别信息");
+});
 $("back").addEventListener("click", () => { selectRoom(0); $("room-tab").focus(); });
 $("older").addEventListener("click", loadOlder);
 $("timeline").addEventListener("scroll", markRead, { passive: true });
@@ -694,4 +701,17 @@ for (const button of document.querySelectorAll("[data-close]")) {
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshNow(); });
 window.addEventListener("online", refreshNow);
-refreshNow();
+async function start() {
+  const ticket = new URLSearchParams(location.hash.slice(1)).get("local");
+  if (ticket) {
+    history.replaceState(null, "", location.pathname);
+    try {
+      await api("/api/local/session", {method: "POST", headers: {"X-Tongwang": "1", "X-Tongwang-Launch": ticket}});
+    } catch (error) {
+      showError("join-error", errorText(error));
+      return;
+    }
+  }
+  await refreshNow();
+}
+start();

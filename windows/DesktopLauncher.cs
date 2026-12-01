@@ -3,7 +3,7 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("同网桌面聊天")]
 [assembly: System.Reflection.AssemblyProduct("同网")]
-[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
+[assembly: System.Reflection.AssemblyVersion("2.0.0.0")]
 
 namespace Tongwang
 {

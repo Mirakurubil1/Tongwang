@@ -11,7 +11,7 @@ namespace Tongwang
     {
         internal static string Prepare()
         {
-            string cache = Path.Combine(AppPaths.Local, "Tongwang", "runtime-cache");
+            string cache = Path.Combine(AppPaths.UserRoot, "runtime-cache");
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Tongwang.portable"))
                 return Extract(stream, cache);
         }

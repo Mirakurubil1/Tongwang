@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 ROOT = Path(__file__).resolve().parent
 MAX_FILE = 100 * 1024 * 1024
 PAGE_SIZE = 60
+PRESENCE_SECONDS = 12
 PRIVATE_LAN_RANGES = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -85,8 +86,8 @@ def query_id(query, key, default=0):
     raise RequestError(400, "编号无效。")
 
 
-class ChatServer(ThreadingHTTPServer):
-    def __init__(self, address, data_dir):
+class ChatDatabase:
+    def __init__(self, data_dir):
         self.data_dir = data_dir
         self.attachments = data_dir / "attachments"
         self.attachments.mkdir(parents=True, exist_ok=True)
@@ -94,8 +95,6 @@ class ChatServer(ThreadingHTTPServer):
         with self.connect() as db:
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript(SCHEMA)
-        super().__init__(address, ChatHandler)
-        self.addresses = local_addresses(address[0])
 
     @contextmanager
     def connect(self):
@@ -107,6 +106,13 @@ class ChatServer(ThreadingHTTPServer):
                 yield db
         finally:
             db.close()
+
+
+class ChatServer(ThreadingHTTPServer, ChatDatabase):
+    def __init__(self, address, data_dir, handler=None):
+        ChatDatabase.__init__(self, data_dir)
+        ThreadingHTTPServer.__init__(self, address, handler or ChatHandler)
+        self.addresses = local_addresses(address[0])
 
 
 class ChatHandler(BaseHTTPRequestHandler):
@@ -242,7 +248,8 @@ class ChatHandler(BaseHTTPRequestHandler):
         cookie = f"tongwang={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"
         self.send_json({"id": person_id}, 201, {"Set-Cookie": cookie})
 
-    def membership(self, db, room_id, person_id):
+    @staticmethod
+    def membership(db, room_id, person_id):
         row = db.execute(
             "SELECT * FROM members WHERE room_id = ? AND person_id = ?", (room_id, person_id)
         ).fetchone()
@@ -264,12 +271,19 @@ class ChatHandler(BaseHTTPRequestHandler):
             if not db.in_transaction:
                 db.execute("BEGIN")
             me = {"id": person_id, "name": person["name"], "ip": display_ip(ip, lan_address)}
-            response = {"me": me}
+            response = {"me": me, "local_mesh": hasattr(self.server, "store")}
+            if response["local_mesh"]:
+                response["network_ready"] = self.server.network is not None
+                response["network_error"] = self.server.network_error
             if not before:
                 response["entry"] = f"http://{lan_address}:{self.server.server_port}" if lan_address else None
-                people = db.execute("SELECT id, name, ip, last_seen FROM people WHERE id != ? ORDER BY last_seen DESC, id", (person_id,))
+                people = (db.execute("""SELECT p.*, COALESCE(s.seen,0)>=? online FROM people p
+                            LEFT JOIN peer_presence s ON s.person=p.id WHERE p.id!=? ORDER BY p.last_seen DESC,p.id""",
+                                     (stamp-PRESENCE_SECONDS, person_id)) if response["local_mesh"] else
+                          db.execute("SELECT *,last_seen>=? online FROM people WHERE id!=? ORDER BY last_seen DESC,id",
+                                     (stamp-25, person_id)))
                 response["people"] = [
-                    {"id": p["id"], "name": p["name"], "ip": display_ip(p["ip"], lan_address), "online": p["last_seen"] >= stamp - 25}
+                    {"id": p["id"], "name": p["name"], "ip": display_ip(p["ip"], lan_address), "online": bool(p["online"])}
                     for p in people
                 ]
                 response["rooms"] = self.rooms(db, person_id)
@@ -290,7 +304,8 @@ class ChatHandler(BaseHTTPRequestHandler):
             return destination
         return next((ip for ip in self.server.addresses if not ipaddress.IPv4Address(ip).is_loopback), None)
 
-    def rooms(self, db, person_id):
+    @staticmethod
+    def rooms(db, person_id):
         rows = db.execute(
             """
             SELECT r.id, r.kind, r.name, r.created_at, m.cleared_to,
@@ -419,7 +434,8 @@ class ChatHandler(BaseHTTPRequestHandler):
             db.executemany("INSERT INTO members(room_id, person_id) VALUES (?, ?)", [(room_id, peer) for peer in peers | {person_id}])
             return room_id
 
-    def save_message(self, db, room_id, person_id, nonce, body="", file_key=None, file_name=None, file_size=None):
+    @staticmethod
+    def save_message(db, room_id, person_id, nonce, body="", file_key=None, file_name=None, file_size=None):
         if not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{32}", nonce):
             raise RequestError(400, "消息编号无效。")
         row = db.execute(
@@ -490,7 +506,7 @@ class ChatHandler(BaseHTTPRequestHandler):
 
 
 def display_ip(ip, lan_address):
-    if lan_address and ipaddress.IPv4Address(ip).is_loopback:
+    if ip and lan_address and ipaddress.IPv4Address(ip).is_loopback:
         return lan_address
     return ip
 

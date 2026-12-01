@@ -1,6 +1,8 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
 using System.Windows.Forms;
@@ -10,6 +12,114 @@ internal static class VerifyPortable
     private static void Check(bool condition, string message)
     {
         if (!condition) throw new Exception(message);
+    }
+
+    private static string Cli(string root, string data, string args)
+    {
+        var info = new ProcessStartInfo(Path.Combine(root, "bin", "tongwang.exe"), args)
+        {
+            CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+        };
+        info.EnvironmentVariables["TONGWANG_DATA_DIR"] = data;
+        using (var child = Process.Start(info))
+        {
+            string result = child.StandardOutput.ReadToEnd();
+            Check(child.WaitForExit(8000) && child.ExitCode == 0, result + child.StandardError.ReadToEnd());
+            return result;
+        }
+    }
+
+    private static void FirstRun(Type type, string root, string fixture)
+    {
+        string data = Path.Combine(fixture, "mesh-desktop");
+        string peerData = Path.Combine(fixture, "mesh-contact");
+        Environment.SetEnvironmentVariable("TONGWANG_DATA_DIR", data);
+        Environment.SetEnvironmentVariable("TONGWANG_INTERFACE", "127.0.0.1");
+        using (var probe = new UdpClient(0))
+            Environment.SetEnvironmentVariable("TONGWANG_DISCOVERY_PORT", ((System.Net.IPEndPoint)probe.Client.LocalEndPoint).Port.ToString());
+        var parser = new System.Web.Script.Serialization.JavaScriptSerializer();
+        var peerSelf = parser.Deserialize<System.Collections.Generic.Dictionary<string,object>>(Cli(root, peerData, "profile set-name Peer --json"));
+        var pi = new ProcessStartInfo(Path.Combine(root, "runtime", "python.exe"), "-X utf8 -B \"" + Path.Combine(root, "node.py") + "\" --managed")
+        {
+            CreateNoWindow = true, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true
+        };
+        pi.EnvironmentVariables["TONGWANG_DATA_DIR"] = peerData;
+        using (var peer = Process.Start(pi))
+        using (var window = (Form)Activator.CreateInstance(type, true))
+        using (var timer = new Timer { Interval = 150 })
+        {
+            Check(peer.StandardOutput.ReadLineAsync().Wait(15000), "Packaged peer failed to start");
+            int step = 0;
+            string roomRef = null;
+            Exception failure = null;
+            var watch = Stopwatch.StartNew();
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            window.Opacity = 0;
+            timer.Tick += delegate
+            {
+                try
+                {
+                    if (watch.Elapsed.TotalSeconds > 40) throw new Exception("Desktop flow timeout at step " + step);
+                    var dialog = Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.GetType().Name == "NicknameDialog");
+                    if (step == 0 && dialog != null)
+                    {
+                        dialog.Opacity = 0;
+                        var save = (Button)dialog.AcceptButton;
+                        Check(!save.Enabled, "Empty nickname was accepted");
+                        dialog.Controls.OfType<TextBox>().Single().Text = "桌面验收";
+                        step++;
+                        save.PerformClick();
+                    }
+                    if (step == 1 && (bool)type.GetField("healthy",flags).GetValue(window))
+                    {
+                        string peers = Cli(root, data, "people list --json");
+                        if (!peers.Contains((string)peerSelf["id"])) return;
+                        var created = parser.Deserialize<System.Collections.Generic.Dictionary<string,object>>(
+                            Cli(root, data, "rooms direct " + peerSelf["id"] + " --topic 验收 --json"));
+                        roomRef = (string)created["ref"];
+                        step++;
+                    }
+                    if (step == 2)
+                    {
+                        var rooms = (Array)type.GetProperty("Rooms",flags).GetValue(window,null);
+                        if (rooms.Length == 0) return;
+                        var room = rooms.GetValue(0);
+                        Check((string)room.GetType().GetProperty("ai_ref").GetValue(room,null) == roomRef, "GUI and CLI room refs differ");
+                        type.GetMethod("SelectRoom",flags).Invoke(window,new object[]{room.GetType().GetProperty("id").GetValue(room,null), true});
+                        step++;
+                    }
+                    if (step == 3 && (bool)type.GetField("roomLoaded",flags).GetValue(window))
+                    {
+                        Check(((Button)type.GetField("copyRoom",flags).GetValue(window)).Enabled, "Copy reference unavailable in chat");
+                        Check(((Button)type.GetField("skillButton",flags).GetValue(window)).Enabled, "Skill download unavailable");
+                        Check(Cli(root,data,"whoami --json").Contains("桌面验收"), "GUI did not share identity with packaged CLI");
+                        string exported = Path.Combine(fixture, "downloaded Skill.zip");
+                        Cli(root,data,"skill export --out \"" + exported + "\" --json");
+                        Check(File.ReadAllBytes(exported).SequenceEqual(File.ReadAllBytes(Path.Combine(root,"tongwang-skill.zip"))), "Skill packages differ");
+                        step++;
+                        timer.Stop();
+                        window.Close();
+                    }
+                }
+                catch (Exception e)
+                {
+                    failure = e;
+                    timer.Stop();
+                    foreach (var modal in Application.OpenForms.Cast<Form>().Where(f => f != window).ToArray()) modal.Close();
+                    window.Close();
+                }
+            };
+            try { timer.Start(); Application.Run(window); }
+            finally
+            {
+                peer.StandardInput.Close();
+                if (!peer.WaitForExit(8000)) peer.Kill();
+            }
+            if (failure != null) throw failure;
+            Check(step == 4, "Desktop flow ended early");
+        }
+        Console.WriteLine("PASS: packaged desktop requires a nickname, discovers its peer, shares the room and identity with CLI, exports the same Skill.");
     }
 
     [STAThread]
@@ -71,5 +181,6 @@ internal static class VerifyPortable
             Check(worker.ExitCode == 0 && stdout.Contains("http://127.0.0.1:") && File.Exists(Path.Combine(data, "chat.sqlite3")), stderr);
         }
         Console.WriteLine("PASS: the extracted host starts and stops with its embedded interpreter and SQLite.");
+        FirstRun(windowType, installed, fixture);
     }
 }

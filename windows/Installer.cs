@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("同网安装程序")]
 [assembly: AssemblyProduct("同网")]
-[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyVersion("2.0.0.0")]
 
 namespace Tongwang
 {
@@ -115,6 +115,7 @@ namespace Tongwang
                 key.SetValue("NoModify", 1, RegistryValueKind.DWord);
                 key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
             }
+            CliRegistration.Publish(AppPaths.Install, target);
         }
 
         private static void CreateLink(string path, string target)
@@ -187,6 +188,7 @@ namespace Tongwang
                     File.Delete(AppPaths.StartLink);
                     File.Delete(AppPaths.DesktopLink);
                     Registry.CurrentUser.DeleteSubKeyTree(AppPaths.RegistryPath, false);
+                    CliRegistration.Remove(AppPaths.Install);
                 }
                 catch
                 {

@@ -62,6 +62,28 @@ namespace Tongwang
         }
     }
 
+    internal sealed class NicknameDialog : ChatDialog
+    {
+        private readonly TextBox field = new TextBox { MaxLength = 24 };
+        internal string Nickname { get { return field.Text.Trim(); } }
+
+        internal NicknameDialog(string previous) : base("设置同网昵称", 340, 142)
+        {
+            Add(Theme.Label("同事可以通过这个昵称找到你。"), 18, 10, 304, 28);
+            field.Text = previous ?? "";
+            field.AccessibleName = "你的昵称";
+            Add(field, 18, 43, 304, 30);
+            AddCancel(148, 91);
+            var save = Theme.Button("保存并上线", true);
+            Add(save, 226, 91, 96, 32);
+            save.Enabled = Nickname.Length > 0;
+            field.TextChanged += delegate { save.Enabled = Nickname.Length > 0; };
+            save.DialogResult = DialogResult.OK;
+            AcceptButton = save;
+            Shown += delegate { field.Focus(); field.SelectAll(); };
+        }
+    }
+
     internal sealed class ConnectDialog : ChatDialog
     {
         private readonly RadioButton create = new RadioButton { Text = "本机作为主机" };

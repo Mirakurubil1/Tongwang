@@ -8,13 +8,14 @@ namespace Tongwang
     internal static class AppPaths
     {
         internal const string Product = "同网";
-        internal const string Version = "1.1.1";
+        internal const string Version = "2.0.0";
         internal const string Marker = ".tongwang-install";
         internal const string RegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Tongwang";
         internal static string Local { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
         internal static string Programs { get { return Path.Combine(Local, "Programs"); } }
         internal static string Install { get { return Path.Combine(Programs, "Tongwang"); } }
-        internal static string Data { get { return Path.Combine(Local, "Tongwang", "data"); } }
+        internal static string Data { get { return Environment.GetEnvironmentVariable("TONGWANG_DATA_DIR") ?? Path.Combine(Local, "Tongwang", "data"); } }
+        internal static string UserRoot { get { return String.IsNullOrEmpty(Environment.GetEnvironmentVariable("TONGWANG_DATA_DIR")) ? Path.Combine(Local, "Tongwang") : Path.Combine(Data, "client"); } }
         internal static string DesktopLink { get { return Link(Environment.SpecialFolder.DesktopDirectory); } }
         internal static string StartLink { get { return Link(Environment.SpecialFolder.Programs); } }
 

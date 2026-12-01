@@ -32,7 +32,7 @@
       <div class="sidebar-controls">
         <div class="navigation" aria-label="切换列表">
           <button id="room-tab" type="button" aria-pressed="true">会话</button>
-          <button id="device-tab" type="button" aria-pressed="false">设备 <span id="online-count" class="counter">0</span></button>
+          <button id="device-tab" type="button" aria-pressed="false">人员 <span id="online-count" class="counter">0</span></button>
         </div>
         <div class="search"><i class="icon icon-search" aria-hidden="true"></i><input id="search" type="search" aria-label="搜索会话" placeholder="搜索会话"></div>
       </div>
@@ -49,8 +49,9 @@
       <div id="empty" class="empty">
         <div class="empty-illustration" aria-hidden="true"><i class="icon icon-chat"></i><span></span></div>
         <h1>选择一个会话</h1>
-        <p>在设备列表里发起私聊，或创建一个群聊。</p>
-        <button id="show-devices" class="secondary" type="button">查看设备 <span aria-hidden="true">→</span></button>
+        <p>在人员列表里发起私聊，或创建一个群聊。</p>
+        <button id="show-devices" class="secondary" type="button">查看人员 <span aria-hidden="true">→</span></button>
+        <a id="skill-download" href="/api/skill.zip" download="tongwang-skill.zip" hidden>下载 AI Skill</a>
         <div class="invite">
           <span>同网设备访问</span>
           <button id="copy-address" type="button" class="address"><span id="entry-address"></span><i class="icon icon-copy" aria-hidden="true"></i></button>
@@ -62,6 +63,7 @@
           <button id="back" class="icon-button back" type="button" aria-label="返回会话列表"><span aria-hidden="true">‹</span></button>
           <span id="room-avatar" class="avatar"></span>
           <div class="conversation-heading"><h1 id="room-name"></h1><p id="room-detail"></p></div>
+          <button id="copy-room" class="secondary" type="button" hidden>复制会话标识</button>
           <button id="delete-room" class="icon-button delete-button" type="button" title="删除会话" aria-label="删除会话"><i class="icon icon-trash" aria-hidden="true"></i></button>
         </header>
         <div id="timeline" class="timeline" tabindex="0" aria-label="聊天记录">

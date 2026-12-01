@@ -1,4 +1,6 @@
 import argparse
+import importlib.metadata
+import importlib.util
 import os
 import shutil
 import struct
@@ -12,18 +14,18 @@ from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
 WORK = HERE.parent
-OUTPUT = WORK / "outputs" / "Tongwang-Desktop-Setup-x64-v1.1.1.exe"
-PORTABLE_OUTPUT = WORK / "outputs" / "Tongwang-Portable-x64-v1.1.1.exe"
+OUTPUT = WORK / "outputs" / "Tongwang-Desktop-Setup-x64-v2.0.0.exe"
+PORTABLE_OUTPUT = WORK / "outputs" / "Tongwang-Portable-x64-v2.0.0.exe"
 BASE = Path(sys.base_prefix)
 TAG = f"python{sys.version_info.major}{sys.version_info.minor}"
 CSC = Path(os.environ["WINDIR"]) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
 
 
-def compile_executable(output, sources, icon, *options):
+def compile_executable(output, sources, icon, *options, console=False):
     references = ("System.Drawing.dll", "System.Windows.Forms.dll", "System.IO.Compression.dll", "Microsoft.CSharp.dll",
                   "System.Net.Http.dll", "System.Security.dll", "System.Web.Extensions.dll")
     command = [
-        str(CSC), "/nologo", "/target:winexe", "/platform:x64", "/optimize+", "/codepage:65001",
+        str(CSC), "/nologo", "/target:" + ("exe" if console else "winexe"), "/platform:x64", "/optimize+", "/codepage:65001",
         "/out:" + str(output), "/win32manifest:" + str(HERE / "windows.manifest"), "/win32icon:" + str(icon),
         *["/reference:" + name for name in references], *options, *[str(HERE / name) for name in sources],
     ]
@@ -63,6 +65,17 @@ def bundle_runtime(target):
                     source = Path(directory) / name
                     archive.write(source, source.relative_to(library).as_posix())
 
+    for package in ("cryptography", "cffi", "pycparser"):
+        dist = importlib.metadata.distribution(package)
+        for name in dist.files:
+            if name.parts[0] == package or (".dist-info" in name.parts[0] and "license" in str(name).lower()):
+                if name.suffix != ".pyc" and "__pycache__" not in name.parts:
+                    out = target / name
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(dist.locate_file(name), out)
+    extension = Path(importlib.util.find_spec("_cffi_backend").origin)
+    shutil.copyfile(extension, target / extension.name)
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -72,7 +85,7 @@ def main():
         raise SystemExit("Build with 64-bit CPython on Windows.")
     import tempfile
 
-    desktop = ("Shared.cs", "DesktopLauncher.cs", "DesktopApi.cs", "DesktopDialogs.cs", "DesktopWindow.cs", "DesktopSession.cs")
+    desktop = ("Shared.cs", "DesktopLauncher.cs", "DesktopApi.cs", "DesktopDialogs.cs", "DesktopWindow.cs", "DesktopSession.cs", "LocalNode.cs", "CliRegistration.cs")
     output = PORTABLE_OUTPUT if args.portable else OUTPUT
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="tongwang-build-", dir=WORK) as scratch:
@@ -82,14 +95,21 @@ def main():
         icon = scratch / "tongwang.ico"
         make_icon(icon)
         bundle_runtime(app / "runtime")
-        shutil.copyfile(WORK / "tongwang" / "server.py", app / "server.py")
+        for module in (WORK / "tongwang").glob("*.py"):
+            shutil.copyfile(module, app / module.name)
         shutil.copytree(WORK / "tongwang" / "web", app / "web")
+        shutil.copytree(WORK / "tongwang" / "skills", app / "skills")
+        sys.path.insert(0, str(WORK / "tongwang"))
+        from skill_package import skill_zip
+        (app / "tongwang-skill.zip").write_bytes(skill_zip())
+        (app / "bin").mkdir()
+        compile_executable(app / "bin" / "tongwang.exe", ("CommandLine.cs",), icon, console=True)
 
         if not args.portable:
             compile_executable(app / "Tongwang.exe", desktop, icon)
-            compile_executable(app / "Uninstall.exe", ("Shared.cs", "Installer.cs"), icon, "/define:UNINSTALLER")
+            compile_executable(app / "Uninstall.exe", ("Shared.cs", "Installer.cs", "CliRegistration.cs"), icon, "/define:UNINSTALLER")
             shutil.copyfile(HERE / "README.md", app / "README.md")
-            (app / ".tongwang-install").write_text("Tongwang 1.1.1\n", encoding="ascii")
+            (app / ".tongwang-install").write_text("Tongwang 2.0.0\n", encoding="ascii")
 
         payload = scratch / "payload.zip"
         with ZipFile(payload, "w", ZIP_DEFLATED) as archive:
@@ -103,8 +123,11 @@ def main():
             compile_executable(executable, desktop + ("PortablePayload.cs",), icon, "/define:PORTABLE",
                                "/resource:" + str(payload) + ",Tongwang.portable")
         else:
-            compile_executable(executable, ("Shared.cs", "Installer.cs"), icon, "/resource:" + str(payload) + ",Tongwang.payload")
+            compile_executable(executable, ("Shared.cs", "Installer.cs", "CliRegistration.cs"), icon, "/resource:" + str(payload) + ",Tongwang.payload")
         shutil.copyfile(executable, output)
+        with tempfile.NamedTemporaryFile(dir=output.parent, delete=False) as skill_file:
+            skill_file.write((app / "tongwang-skill.zip").read_bytes())
+        os.replace(skill_file.name, output.parent / "tongwang-skill.zip")
     print(f"{output}: {output.stat().st_size:,} bytes")
 
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -36,15 +37,16 @@ namespace Tongwang
         private readonly Label connection = Theme.Label("未连接", true);
         private readonly Label roomTitle = Theme.Label("选择会话");
         private readonly Label roomCaption = Theme.Label("", true);
-        private readonly Label placeholder = Theme.Label("先连接一个局域网主机。", true);
+        private readonly Label placeholder = Theme.Label("正在加入局域网。", true);
         private readonly Label operationNote = Theme.Label("", true);
         private readonly Button roomsButton = Theme.Button("会话", true);
-        private readonly Button peopleButton = Theme.Button("设备");
+        private readonly Button peopleButton = Theme.Button("人员");
         private readonly Button groupButton = Theme.Button("＋ 新建群聊");
         private readonly Button deleteButton = Theme.Button("删除会话");
         private readonly Button topicButton = Theme.Button("新话题");
-        private readonly Button connectButton = Theme.Button("连接");
-        private readonly Button copyAddress = Theme.Button("复制地址");
+        private readonly Button connectButton = Theme.Button("昵称");
+        private readonly Button skillButton = Theme.Button("下载 Skill");
+        private readonly Button copyRoom = Theme.Button("复制会话标识");
         private readonly Button pinButton = Theme.Button("固定");
         private readonly Button older = Theme.Button("查看更早的消息");
         private readonly Button sendButton = Theme.Button("发送", true);
@@ -136,13 +138,13 @@ namespace Tongwang
             foreach (var width in new[] { 82, 62, 60, 60, 2 }) header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
             header.Controls.Add(brand, 0, 0);
             header.Controls.Add(connection, 1, 0);
-            header.Controls.Add(copyAddress, 2, 0);
+            header.Controls.Add(skillButton, 2, 0);
             header.Controls.Add(connectButton, 3, 0);
             header.Controls.Add(pinButton, 4, 0);
             var fold = Theme.Button("收起");
             header.Controls.Add(fold, 5, 0);
             foreach (Control item in header.Controls) item.Dock = DockStyle.Fill;
-            foreach (var item in new[] { copyAddress, connectButton, pinButton, fold }) item.Margin = new Padding(3, 7, 3, 7);
+            foreach (var item in new[] { skillButton, connectButton, pinButton, fold }) item.Margin = new Padding(3, 7, 3, 7);
             EnableDrag(brand);
             EnableDrag(connection);
             fold.Click += delegate { SetPinned(false); Collapse(); };
@@ -172,11 +174,11 @@ namespace Tongwang
             sidebar.Controls.Add(tabs, 0, 0);
             search.Dock = DockStyle.Fill;
             search.Margin = new Padding(3, 7, 3, 4);
-            search.AccessibleName = "搜索会话或设备";
+            search.AccessibleName = "搜索会话或人员";
             sidebar.Controls.Add(search, 0, 1);
             navigation.Dock = DockStyle.Fill;
             navigation.Margin = Padding.Empty;
-            navigation.AccessibleName = "会话或设备列表";
+            navigation.AccessibleName = "会话或人员列表";
             sidebar.Controls.Add(navigation, 0, 2);
             groupButton.Dock = DockStyle.Fill;
             sidebar.Controls.Add(groupButton, 0, 3);
@@ -186,8 +188,9 @@ namespace Tongwang
         private Control MakeConversation()
         {
             var pane = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = Color.White };
-            var heading = new TableLayoutPanel { Dock = DockStyle.Top, Height = 59, ColumnCount = 3, RowCount = 2, Padding = new Padding(12, 6, 10, 5), BackColor = Color.White };
+            var heading = new TableLayoutPanel { Dock = DockStyle.Top, Height = 59, ColumnCount = 4, RowCount = 2, Padding = new Padding(12, 6, 10, 5), BackColor = Color.White };
             heading.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 102));
             heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
             heading.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 85));
             heading.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
@@ -197,12 +200,14 @@ namespace Tongwang
             roomCaption.Font = captionFont;
             heading.Controls.Add(roomTitle, 0, 0);
             heading.Controls.Add(roomCaption, 0, 1);
-            heading.Controls.Add(topicButton, 1, 0);
-            heading.Controls.Add(deleteButton, 2, 0);
+            heading.Controls.Add(copyRoom, 1, 0);
+            heading.Controls.Add(topicButton, 2, 0);
+            heading.Controls.Add(deleteButton, 3, 0);
+            heading.SetRowSpan(copyRoom, 2);
             heading.SetRowSpan(topicButton, 2);
             heading.SetRowSpan(deleteButton, 2);
-            topicButton.Dock = deleteButton.Dock = DockStyle.Fill;
-            topicButton.Margin = deleteButton.Margin = new Padding(3, 7, 3, 7);
+            copyRoom.Dock = topicButton.Dock = deleteButton.Dock = DockStyle.Fill;
+            copyRoom.Margin = topicButton.Margin = deleteButton.Margin = new Padding(3, 7, 3, 7);
             deleteButton.ForeColor = Theme.Red;
 
             timeline.Padding = new Padding(8, 6, 4, 6);
@@ -242,7 +247,8 @@ namespace Tongwang
             trayMenu.Items.Add("打开会话", null, delegate { Expand(true); });
             trayMenu.Items.Add(trayPin);
             trayPin.Click += delegate { SetPinned(!pinned); if (pinned) Expand(true); };
-            trayMenu.Items.Add("连接设置", null, async delegate { Expand(true); await ChangeConnectionAsync(); });
+            trayMenu.Items.Add("自动加入局域网", null, async delegate { Expand(true); await ConnectLocalAsync(false); });
+            trayMenu.Items.Add("旧版主机连接", null, async delegate { Expand(true); await ChangeConnectionAsync(); });
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add("退出同网", null, delegate { Close(); });
             tray.DoubleClick += delegate { Expand(true); };
@@ -262,12 +268,20 @@ namespace Tongwang
             {
                 hoverTimer.Start();
                 pollTimer.Start();
-                if (!String.IsNullOrEmpty(saved.Origin) && !String.IsNullOrEmpty(saved.Nickname))
-                    await ConnectAsync(saved.Origin, saved.Nickname, saved.Host);
+                await ConnectLocalAsync(false);
             };
             SizeChanged += delegate { AdjustRegion(); };
-            connectButton.Click += async delegate { await ChangeConnectionAsync(); };
-            copyAddress.Click += delegate { CopyText(InviteAddress, "局域网地址已复制。"); };
+            connectButton.Click += async delegate { await ConnectLocalAsync(true); };
+            copyRoom.Click += delegate { if (SelectedRoom != null) CopyText(SelectedRoom.ai_ref, "会话识别信息已复制，可粘贴给 AI。"); };
+            skillButton.Click += delegate
+            {
+                using (var picker = new SaveFileDialog { Title = "下载同网 AI Skill", FileName = "tongwang-skill.zip", Filter = "Skill 压缩包|*.zip" })
+                {
+                    if (OpenDialog(() => picker.ShowDialog(this)) != DialogResult.OK) return;
+                    try { File.Copy(Path.Combine(node.Root, "tongwang-skill.zip"), picker.FileName, true); ShowNote("Skill 已保存。"); }
+                    catch (Exception error) { ShowNote(error.Message, true); }
+                }
+            };
             pinButton.Click += delegate { SetPinned(!pinned); };
             roomsButton.Click += delegate { UseDevices(false); };
             peopleButton.Click += delegate { UseDevices(true); };

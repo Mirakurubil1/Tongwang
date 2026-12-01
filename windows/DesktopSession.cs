@@ -40,6 +40,7 @@ namespace Tongwang
     {
         private readonly DesktopSettings saved = DesktopSettings.Load();
         private readonly HostProcess host = new HostProcess();
+        private readonly LocalNode node = new LocalNode();
         private readonly UnreadTracker unread = new UnreadTracker();
         private readonly Dictionary<long, DraftText> drafts = new Dictionary<long, DraftText>();
         private readonly List<ChatMessage> MessageList = new List<ChatMessage>();
@@ -48,6 +49,7 @@ namespace Tongwang
         private ChatState snapshot;
         private string origin;
         private bool localHost;
+        private bool onMesh;
         private bool connecting;
         private bool busy;
         private bool healthy;
@@ -97,6 +99,72 @@ namespace Tongwang
             }
         }
 
+        private async Task ConnectLocalAsync(bool editName)
+        {
+            if (connecting || busy) return;
+            connecting = true;
+            connection.Text = "正在加入局域网…";
+            UpdateControls();
+            ChatApi candidate = null;
+            try
+            {
+                string previousIdentity = String.IsNullOrEmpty(saved.Origin) ? null : saved.GetToken(saved.Origin);
+                var ready = await node.StartAsync(previousIdentity);
+                if (IsDisposed) { node.Dispose(); return; }
+                var destination = "http://127.0.0.1:" + ready.port;
+                candidate = new ChatApi(destination, ready.token);
+                string name = null;
+                try { name = (await candidate.StateAsync(0, 0, 0)).me.name; }
+                catch (ChatApiError error) { if (error.Status != 401) throw; }
+                if (editName || String.IsNullOrWhiteSpace(name))
+                {
+                    using (var dialog = new NicknameDialog(name ?? saved.Nickname))
+                    {
+                        if (OpenDialog(() => dialog.ShowDialog(this)) != DialogResult.OK)
+                        {
+                            connection.Text = name == null ? "请先设置昵称" : name;
+                            return;
+                        }
+                        name = dialog.Nickname;
+                    }
+                    string previous = saved.Host && !String.IsNullOrEmpty(saved.Origin) ? saved.GetToken(saved.Origin) : null;
+                    await candidate.SetLocalNameAsync(name, previous);
+                }
+                if (IsDisposed) return;
+                host.Dispose();
+                Adopt(candidate, destination, true, false);
+                if (node.CliWarning != null) ShowNote("CLI 注册遇到问题：" + node.CliWarning, true);
+                candidate = null;
+            }
+            catch (Exception error)
+            {
+                if (!IsDisposed) { connection.Text = "加入失败"; ShowNote(Problem(error), true); }
+            }
+            finally
+            {
+                if (candidate != null) candidate.Dispose();
+                connecting = false;
+                if (!IsDisposed) UpdateControls();
+            }
+            if (!IsDisposed && api != null) await RefreshAsync();
+        }
+
+        private void Adopt(ChatApi candidate, string destination, bool mesh, bool asHost)
+        {
+            if (api != null) api.Dispose();
+            api = candidate;
+            origin = destination;
+            onMesh = mesh;
+            localHost = asHost;
+            healthy = true;
+            unread.Reset();
+            notificationRoom = 0;
+            badge.Visible = false;
+            snapshot = null;
+            drafts.Clear();
+            SelectRoom(0, false);
+        }
+
         private async Task ConnectAsync(string destination, string nickname, bool asHost)
         {
             if (connecting || busy) return;
@@ -114,20 +182,9 @@ namespace Tongwang
                 await candidate.ConnectAsync(nickname);
                 if (IsDisposed) return;
 
-                var prior = api;
-                api = candidate;
+                Adopt(candidate, destination, false, asHost);
                 candidate = null;
-                if (prior != null) prior.Dispose();
                 if (!asHost) host.Dispose();
-                origin = destination;
-                localHost = asHost;
-                healthy = true;
-                unread.Reset();
-                notificationRoom = 0;
-                badge.Visible = false;
-                snapshot = null;
-                drafts.Clear();
-                SelectRoom(0, false);
                 try { saved.Save(origin, nickname, localHost, api.Token); }
                 catch (IOException) { ShowNote("已连接，这次的身份无法保存。", true); }
                 catch (UnauthorizedAccessException) { ShowNote("已连接，这次的身份无法保存。", true); }
@@ -166,7 +223,9 @@ namespace Tongwang
                 if (api != current || IsDisposed || connecting) return;
                 snapshot = incoming;
                 healthy = true;
-                connection.Text = localHost ? (InviteAddress ?? "本机主机 · 尚未找到局域网地址") : (incoming.me.name + "  ·  " + origin.Replace("http://", ""));
+                connection.Text = onMesh ? (incoming.me.name + (incoming.network_ready ? "  ·  局域网在线" : "  ·  等待局域网")) :
+                    localHost ? (InviteAddress ?? "旧版主机") : (incoming.me.name + "  ·  " + origin.Replace("http://", ""));
+                tooltip.SetToolTip(connection, onMesh ? incoming.network_error : origin);
                 var currentRoom = SelectedRoom;
                 NotifyRooms(unread.Observe(Rooms, Viewing ? activeRoom : 0));
                 int pending = Rooms.Sum(room => room.unread);
@@ -249,7 +308,8 @@ namespace Tongwang
             var other = Peer(room);
             bool available = api != null && healthy && !connecting;
             bool writable = available && room != null && roomLoaded && !busy;
-            copyAddress.Enabled = !String.IsNullOrWhiteSpace(InviteAddress);
+            skillButton.Enabled = node.Root != null;
+            copyRoom.Enabled = room != null && !String.IsNullOrEmpty(room.ai_ref);
             connectButton.Enabled = !busy && !connecting;
             groupButton.Enabled = available && !busy && People.Length > 0;
             deleteButton.Visible = room != null;
@@ -263,8 +323,8 @@ namespace Tongwang
             roomTitle.Text = room == null ? "选择会话" : DisplayRoom(room);
             roomCaption.Text = room == null ? "" : other == null ? (room.members == null ? "群聊" : room.members.Length + " 位成员 · 群聊")
                 : ((String.IsNullOrEmpty(room.name) ? "私聊" : other.name) + "  ·  " + LanAddress.Display(other.ip, InviteAddress) + (other.online ? "  ·  在线" : "  ·  离线"));
-            placeholder.Text = api == null ? "点击右上角「连接」，创建或加入局域网。"
-                : activeRoom == 0 ? "在「设备」里选择一个人，打开私聊或新建话题。"
+            placeholder.Text = api == null ? "设置昵称后，同网会自动发现局域网里的人员。"
+                : activeRoom == 0 ? "在「人员」里选择一个人，打开私聊或新建话题。"
                 : roomLoaded ? "还没有消息，打个招呼吧。" : "正在读取会话…";
         }
 
@@ -447,6 +507,7 @@ namespace Tongwang
             api = null;
             if (current != null) current.Dispose();
             host.Dispose();
+            node.Dispose();
         }
 
         private static string Problem(Exception error)

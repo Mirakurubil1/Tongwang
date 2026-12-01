@@ -27,6 +27,7 @@ namespace Tongwang
 
     public sealed class Room
     {
+        public string ai_ref { get; set; }
         public long id { get; set; }
         public string name { get; set; }
         public string kind { get; set; }
@@ -52,6 +53,8 @@ namespace Tongwang
 
     public sealed class ChatState
     {
+        public bool network_ready { get; set; }
+        public string network_error { get; set; }
         public Person me { get; set; }
         public Person[] people { get; set; }
         public Room[] rooms { get; set; }
@@ -78,7 +81,7 @@ namespace Tongwang
             Profiles = new Dictionary<string, SavedProfile>();
         }
 
-        private static string SettingsPath { get { return Path.Combine(AppPaths.Local, "Tongwang", "desktop.json"); } }
+        private static string SettingsPath { get { return Path.Combine(AppPaths.UserRoot, "desktop.json"); } }
 
         internal static DesktopSettings Load()
         {
@@ -201,6 +204,11 @@ namespace Tongwang
             }
             await PostAsync("/api/join", new { name = nickname });
             if (String.IsNullOrEmpty(Token)) throw new ChatApiError(0, "主机没有返回有效的登录身份。");
+        }
+
+        internal Task SetLocalNameAsync(string name, string previousToken)
+        {
+            return PostAsync("/api/join", new { name = name, previous_token = previousToken });
         }
 
         internal Task<ChatState> StateAsync(long room, long after, long before)
