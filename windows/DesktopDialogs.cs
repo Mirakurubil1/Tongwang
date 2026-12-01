@@ -204,11 +204,9 @@ namespace Tongwang
 
         protected abstract void PeopleChanged();
 
-        protected Person[] Matches(string query)
+        protected static bool Matches(Person person, string query)
         {
-            query = query.Trim();
-            if (query.Length == 0) return new Person[0];
-            return Known.Where(p => (p.name + " " + p.ip).IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0).ToArray();
+            return (person.name + " " + person.ip).IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0;
         }
 
         protected void FormatPeople(ListControl list)
@@ -235,29 +233,27 @@ namespace Tongwang
         private readonly SearchBox query = new SearchBox();
         private readonly ListBox matches = new ListBox { IntegralHeight = false, BorderStyle = BorderStyle.None, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 48 };
         private readonly Label hint = Theme.Label("", true);
-        private readonly Label status = Theme.Label("", true);
         private readonly Button start = Theme.Button("发起私聊", true);
         internal Person SelectedPerson { get { return matches.SelectedItem as Person; } }
 
-        internal FindPersonDialog() : base("找人", 424, 248)
+        internal FindPersonDialog() : base("找人", 424, 376)
         {
-            Add(Theme.Label("搜索昵称"), 20, 14, 381, 24);
-            query.SetHint("输入昵称或 IP");
-            query.AccessibleName = "搜索昵称";
+            Add(Theme.Label("局域网在线人员"), 20, 14, 384, 24);
+            query.SetHint("按昵称或 IP 筛选");
+            query.AccessibleName = "按昵称或 IP 筛选";
             Add(query, 20, 43, 384, 29);
-            matches.AccessibleName = "匹配人员";
+            matches.AccessibleName = "局域网在线人员";
             FormatPeople(matches);
             matches.DrawItem += DrawPerson;
-            Add(matches, 20, 85, 384, 82);
+            Add(matches, 20, 82, 384, 240);
             hint.TextAlign = ContentAlignment.MiddleCenter;
-            Add(hint, 20, 85, 384, 68);
-            Add(status, 20, 166, 384, 27);
-            AddCancel(219, 201);
-            Add(start, 302, 201, 102, 32);
+            Add(hint, 20, 82, 384, 240);
+            AddCancel(219, 330);
+            Add(start, 302, 330, 102, 32);
             start.DialogResult = DialogResult.OK;
             AcceptButton = start;
-            query.TextChanged += delegate { PeopleChanged(); };
-            matches.SelectedIndexChanged += delegate { UpdateSelection(); };
+            query.TextChanged += delegate { RefreshMatches(true); };
+            matches.SelectedIndexChanged += delegate { start.Enabled = SelectedPerson != null; };
             matches.DoubleClick += delegate { if (start.Enabled) start.PerformClick(); };
             Shown += delegate { query.Focus(); };
             PeopleChanged();
@@ -292,27 +288,30 @@ namespace Tongwang
 
         protected override void PeopleChanged()
         {
-            var old = SelectedPerson;
-            var people = Matches(query.Text);
+            RefreshMatches(false);
+        }
+
+        private void RefreshMatches(bool filterChanged)
+        {
+            string filter = query.Text.Trim();
+            var people = Known.Where(p => p.online && Matches(p, filter)).ToArray();
+            var selected = SelectedPerson;
+            int index = Array.FindIndex(people, p => selected != null && p.id == selected.id);
+            if (index < 0 && people.Length > 0 && (filterChanged || matches.Items.Count == 0)) index = 0;
+            int top = matches.Items.Count == 0 ? 0 : matches.TopIndex;
             matches.BeginUpdate();
             try
             {
                 matches.Items.Clear();
                 matches.Items.AddRange(people);
-                if (people.Length > 0) matches.SelectedIndex = Math.Max(0, Array.FindIndex(people, p => old != null && p.id == old.id));
+                matches.SelectedIndex = index;
+                if (!filterChanged && people.Length > 0) matches.TopIndex = Math.Min(Math.Max(0, top), people.Length - 1);
             }
             finally { matches.EndUpdate(); }
-            hint.Text = query.Text.Trim().Length == 0 ? "输入昵称，查找在线或曾经发现的人员。" : "没有匹配的人员";
+            hint.Text = filter.Length == 0 ? "当前局域网没有其他人在线。" : "没有匹配的在线人员。";
             hint.Visible = people.Length == 0;
             matches.Visible = people.Length > 0;
-            UpdateSelection();
-        }
-
-        private void UpdateSelection()
-        {
-            var person = SelectedPerson;
-            start.Enabled = person != null;
-            status.Text = person != null && !person.online ? "对方离线，可以先留言。" : "";
+            start.Enabled = SelectedPerson != null;
         }
     }
 
@@ -442,7 +441,8 @@ namespace Tongwang
 
         private void RefreshResults()
         {
-            var matches = Matches(query.Text);
+            string filter = query.Text.Trim();
+            var matches = filter.Length == 0 ? new Person[0] : Known.Where(p => Matches(p, filter)).ToArray();
             updating = true;
             results.BeginUpdate();
             try

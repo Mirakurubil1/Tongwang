@@ -29,10 +29,9 @@ namespace Tongwang
 
     internal sealed partial class DesktopWindow : Form
     {
-        private const int TabWidth = 132;
-        private const int TabHeight = 46;
+        private const int TabDiameter = 60;
+        private const string TabHint = "双击展开聊天，按住左键拖动";
         private readonly Panel tab = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Action, Cursor = Cursors.Hand };
-        private readonly Label badge = new Label { TextAlign = ContentAlignment.MiddleCenter, BackColor = Theme.Accent, ForeColor = Color.White };
         private readonly Panel frame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Visible = false };
         private readonly Label connection = Theme.Label("未连接", true);
         private readonly Label roomTitle = Theme.Label("选择会话");
@@ -76,7 +75,6 @@ namespace Tongwang
         private Rectangle dragTab;
         private bool moved;
         private bool pinned;
-        private bool hoverArmed = true;
         private bool expanded;
         private bool selecting;
         private bool resizingMessages;
@@ -84,6 +82,7 @@ namespace Tongwang
         private int hoverTicks;
         private DateTime keepOpenUntil;
         private long notificationRoom;
+        private string tabUnread = "";
         private string navKey;
         private readonly Font captionFont;
         private readonly Font titleFont;
@@ -104,7 +103,7 @@ namespace Tongwang
             TopMost = true;
             KeyPreview = true;
             var work = Screen.PrimaryScreen.WorkingArea;
-            resting = FloatingPlacement.Clamp(new Rectangle(work.Right - TabWidth - 13, work.Bottom - 224, TabWidth, TabHeight), work);
+            resting = FloatingPlacement.Clamp(new Rectangle(work.Right - TabDiameter - 13, work.Bottom - 224, TabDiameter, TabDiameter), work);
             Bounds = resting;
             MakeTab();
             MakeFrame();
@@ -120,21 +119,36 @@ namespace Tongwang
 
         private void MakeTab()
         {
-            var mark = BrandMark();
-            mark.SetBounds(9, 8, 30, 30);
-            var title = new Label { Text = "同网", ForeColor = Theme.Accent, BackColor = Color.Transparent, Font = new Font(Font.FontFamily, 12, FontStyle.Bold), TextAlign = ContentAlignment.MiddleLeft };
-            title.SetBounds(43, 4, 48, 38);
-            badge.SetBounds(92, 13, 30, 20);
-            badge.Visible = false;
-            tab.Controls.Add(mark);
-            tab.Controls.Add(title);
-            tab.Controls.Add(badge);
-            foreach (var interactive in new Control[] { tab, mark, title, badge })
-            {
-                EnableDrag(interactive);
-                interactive.ContextMenuStrip = trayMenu;
-                tooltip.SetToolTip(interactive, "移入展开聊天 · 拖动移动浮窗");
-            }
+            tab.AccessibleName = AppPaths.Product;
+            tab.AccessibleDescription = TabHint;
+            tab.ContextMenuStrip = trayMenu;
+            tooltip.SetToolTip(tab, TabHint);
+            tab.Paint += PaintTab;
+            EnableDrag(tab);
+        }
+
+        private void PaintTab(object sender, PaintEventArgs args)
+        {
+            const TextFormatFlags centered = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+            var iconBox = tabUnread.Length == 0 ? new Rectangle(16, 5, 28, 28) : new Rectangle(7, 11, 23, 23);
+            args.Graphics.DrawIcon(Icon, iconBox);
+            TextRenderer.DrawText(args.Graphics, AppPaths.Product, titleFont, new Rectangle(0, 33, TabDiameter, 18), Theme.Accent, centered);
+            if (tabUnread.Length == 0) return;
+
+            var counter = new Rectangle(30, 14, 23, 16);
+            args.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var pill = Theme.Rounded(counter, 8))
+            using (var ink = new SolidBrush(Theme.Accent)) args.Graphics.FillPath(ink, pill);
+            TextRenderer.DrawText(args.Graphics, tabUnread, captionFont, counter, Color.White, centered);
+        }
+
+        private void SetTabUnread(int count)
+        {
+            string text = count > 0 ? CountText(count) : "";
+            if (text == tabUnread) return;
+            tabUnread = text;
+            tab.AccessibleName = tray.Text = count > 0 ? AppPaths.Product + " · " + text + " 条未读" : AppPaths.Product;
+            tab.Invalidate();
         }
 
         private Control BrandMark()
@@ -381,7 +395,6 @@ namespace Tongwang
             pollTimer.Tick += async delegate { await RefreshAsync(); };
             Shown += async delegate
             {
-                hoverTimer.Start();
                 pollTimer.Start();
                 await ConnectLocalAsync(false);
             };
@@ -435,14 +448,8 @@ namespace Tongwang
 
         private void HoverTick()
         {
-            if (dragStart.HasValue || modalDepth > 0 || trayMenu.Visible || roomMenu.Visible) return;
-            bool inside = Bounds.Contains(Cursor.Position);
-            if (!expanded)
-            {
-                if (!inside) { hoverArmed = true; hoverTicks = 0; }
-                else if (hoverArmed && ++hoverTicks >= 2) Expand(false);
-            }
-            else if (inside || pinned || DateTime.UtcNow < keepOpenUntil || (draft.Focused && ContainsFocus)) hoverTicks = 0;
+            if (!expanded || dragStart.HasValue || modalDepth > 0 || trayMenu.Visible || roomMenu.Visible) return;
+            if (Bounds.Contains(Cursor.Position) || pinned || DateTime.UtcNow < keepOpenUntil || (draft.Focused && ContainsFocus)) hoverTicks = 0;
             else if (++hoverTicks >= 9) Collapse();
         }
 
@@ -464,6 +471,7 @@ namespace Tongwang
                 frame.Show();
                 frame.BringToFront();
                 FitMessageCards();
+                hoverTimer.Start();
             }
             if (activate)
             {
@@ -477,8 +485,7 @@ namespace Tongwang
         {
             if (!expanded) return;
             expanded = false;
-            hoverArmed = false;
-            hoverTicks = 0;
+            hoverTimer.Stop();
             frame.Hide();
             tab.Show();
             tab.BringToFront();
@@ -487,19 +494,21 @@ namespace Tongwang
 
         private void EnableDrag(Control handle)
         {
+            bool openOnRelease = false;
             handle.MouseDown += delegate(object sender, MouseEventArgs args)
             {
                 if (args.Button != MouseButtons.Left) return;
+                openOnRelease = handle == tab && args.Clicks == 2 && !moved;
                 moved = false;
-                dragStart = Cursor.Position;
+                dragStart = handle.PointToScreen(args.Location);
                 dragFrame = Bounds;
                 dragTab = resting;
                 handle.Capture = true;
             };
-            handle.MouseMove += delegate
+            handle.MouseMove += delegate(object sender, MouseEventArgs args)
             {
                 if (!dragStart.HasValue) return;
-                Point pointer = Cursor.Position;
+                Point pointer = handle.PointToScreen(args.Location);
                 int dx = pointer.X - dragStart.Value.X;
                 int dy = pointer.Y - dragStart.Value.Y;
                 if (!moved && Math.Abs(dx) + Math.Abs(dy) < 5) return;
@@ -507,14 +516,14 @@ namespace Tongwang
                 var work = Screen.FromPoint(pointer).WorkingArea;
                 var placed = FloatingPlacement.Clamp(new Rectangle(dragFrame.X + dx, dragFrame.Y + dy, dragFrame.Width, dragFrame.Height), work);
                 Bounds = placed;
-                resting = expanded ? FloatingPlacement.Clamp(new Rectangle(dragTab.X + placed.X - dragFrame.X, dragTab.Y + placed.Y - dragFrame.Y, TabWidth, TabHeight), work) : placed;
+                resting = expanded ? FloatingPlacement.Clamp(new Rectangle(dragTab.X + placed.X - dragFrame.X, dragTab.Y + placed.Y - dragFrame.Y, TabDiameter, TabDiameter), work) : placed;
             };
             handle.MouseUp += delegate(object sender, MouseEventArgs args)
             {
                 if (args.Button != MouseButtons.Left || !dragStart.HasValue) return;
                 dragStart = null;
                 handle.Capture = false;
-                if (!moved && !expanded) Expand(true);
+                if (openOnRelease && !moved) Expand(true);
             };
             handle.MouseCaptureChanged += delegate { if (!handle.Capture) dragStart = null; };
         }
@@ -522,14 +531,8 @@ namespace Tongwang
         private void AdjustRegion()
         {
             if (Width < 17 || Height < 17) return;
-            using (var curve = new GraphicsPath())
+            using (var curve = Theme.Rounded(ClientRectangle, expanded ? 7 : TabDiameter / 2))
             {
-                int corner = expanded ? 14 : 24;
-                curve.AddArc(0, 0, corner, corner, 180, 90);
-                curve.AddArc(Width - corner, 0, corner, corner, 270, 90);
-                curve.AddArc(Width - corner, Height - corner, corner, corner, 0, 90);
-                curve.AddArc(0, Height - corner, corner, corner, 90, 90);
-                curve.CloseFigure();
                 var prior = Region;
                 Region = new Region(curve);
                 if (prior != null) prior.Dispose();

@@ -6,6 +6,8 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -81,6 +83,16 @@ namespace Tongwang
 
     internal static class DesktopCheck
     {
+        private const int MouseMove = 0x0200, LeftDown = 0x0201, LeftUp = 0x0202, LeftDoubleClick = 0x0203;
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr buttons, IntPtr coordinates);
+
+        private static void Mouse(Control control, int message, int x, int y)
+        {
+            SendMessage(control.Handle, message, new IntPtr(message == LeftUp ? 0 : 1), new IntPtr((y << 16) | (x & 0xffff)));
+        }
+
         private static void Check(bool result, string message)
         {
             if (!result) throw new Exception(message);
@@ -98,7 +110,7 @@ namespace Tongwang
             Check(LanAddress.Display("127.0.0.1", null) == "本机", "Local-only mode should show a label");
             Check(LanAddress.Display("192.168.1.19", lan) == "192.168.1.19", "A connected peer's IP should be preserved");
             var stage = new Rectangle(-1920, 0, 1280, 724);
-            foreach (var small in new[] { new Rectangle(-1910, 6, 132, 46), new Rectangle(-784, 660, 132, 46) })
+            foreach (var small in new[] { new Rectangle(-1910, 6, 60, 60), new Rectangle(-784, 660, 60, 60) })
             {
                 var large = FloatingPlacement.Expand(small, stage, new Size(824, 534));
                 Check(stage.Contains(large) && large.Contains(small), "Expanding moved the tab outside the chat or monitor");
@@ -107,18 +119,74 @@ namespace Tongwang
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            VerifyOnlineFinder();
             using (var window = new DesktopWindow())
             {
                 window.CreateControl();
                 var initial = window.Bounds;
-                Check(window.TopMost && initial.Width == 132, "Float should start compact and always on top");
-                window.Expand(false);
-                Check(window.Width > 500 && window.Height > 300, "Chat did not expand");
+                window.Location = Cursor.Position - new Size(initial.Width / 2, initial.Height / 2);
+                var tick = typeof(DesktopWindow).GetMethod("HoverTick", BindingFlags.Instance | BindingFlags.NonPublic);
+                for (int i = 0; i < 12; i++) tick.Invoke(window, null);
+                Check(window.Size == initial.Size, "Hover opened the compact chat");
+                window.Location = initial.Location;
+
+                int center = initial.Width / 2;
+                Check(window.TopMost && initial.Width == initial.Height && initial.Width <= 80, "Float should start round and compact");
+                Check(!window.Region.IsVisible(4, 4) && window.Region.IsVisible(center, 2) && window.Region.IsVisible(2, center), "The compact hit area is not circular");
+                var tab = window.Controls.OfType<Panel>().Single(p => p.BackColor == Theme.Action);
+                Mouse(tab, LeftDown, center, center);
+                Mouse(tab, LeftUp, center, center);
+                Check(window.Bounds == initial, "A single click opened or moved the chat");
+                Mouse(tab, LeftDoubleClick, center, center);
+                Mouse(tab, LeftUp, center, center);
+                Check(window.Width > 500 && window.Height > 300, "Double-click did not open the chat");
                 window.Collapse();
                 Check(window.Bounds == initial, "Float did not return to its original bounds");
+
+                Mouse(tab, LeftDown, center, center);
+                Mouse(tab, MouseMove, center - 30, center);
+                Mouse(tab, LeftUp, center, center);
+                var dropped = initial;
+                dropped.Offset(-30, 0);
+                Check(window.Bounds == dropped, "Dragging should move the compact float and leave it closed");
+
+                Mouse(tab, LeftDown, center, center);
+                Mouse(tab, LeftUp, center, center);
+                Mouse(tab, LeftDoubleClick, center, center);
+                Mouse(tab, MouseMove, center - 20, center);
+                Mouse(tab, LeftUp, center, center);
+                dropped.Offset(-20, 0);
+                Check(window.Bounds == dropped, "Dragging the second press of a double-click should only move the float");
                 window.Close();
             }
-            Console.WriteLine("PASS: Windows float construction, expansion and collapse.");
+            Console.WriteLine("PASS: circular float hit area, hover, single-click, double-click, drag and collapse.");
+        }
+
+        private static void VerifyOnlineFinder()
+        {
+            var a = new Person { id = 1, name = "阿宁", ip = "192.0.2.11", online = true };
+            var b = new Person { id = 2, name = "小陈", ip = "192.0.2.12", online = true };
+            var offline = new Person { id = 3, name = "阿南", ip = "192.0.2.13", online = false };
+            using (var finder = new FindPersonDialog())
+            {
+                var list = finder.Controls.OfType<ListBox>().Single();
+                var search = finder.Controls.OfType<TextBox>().Single();
+                finder.SetPeople(new[] { a, b, offline });
+                Check(list.Items.Count == 2 && list.Items.Contains(a) && list.Items.Contains(b), "Opening Find must list all online peers");
+                search.Text = "阿";
+                Check(list.Items.Count == 1 && finder.SelectedPerson.id == a.id, "Nickname search included an offline peer");
+                search.Text = ".12";
+                Check(list.Items.Count == 1 && finder.SelectedPerson.id == b.id, "IP filter selected the wrong person");
+                search.Clear();
+                Check(list.Items.Count == 2, "Clearing the filter did not restore online peers");
+                finder.SetPeople(new[] { a, offline });
+                Check(list.Items.Count == 1 && list.Items.Contains(a) && finder.SelectedPerson == null, "A departing peer silently redirected the selection");
+                finder.SetPeople(new[] { offline });
+                Check(list.Items.Count == 0 && !((Button)finder.AcceptButton).Enabled, "Empty online list allowed a chat");
+                finder.SetPeople(new[] { offline, b });
+                Check(list.Items.Count == 1 && finder.SelectedPerson.id == b.id, "A newly online peer did not appear");
+            }
+            Console.WriteLine("PASS: live online finder, nickname and IP filters, empty state and selection during presence changes.");
         }
 
         private static async Task VerifyChat(string python, string fixtureCode, string folder)

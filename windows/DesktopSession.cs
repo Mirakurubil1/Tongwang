@@ -160,7 +160,7 @@ namespace Tongwang
             healthy = true;
             unread.Reset();
             notificationRoom = 0;
-            badge.Visible = false;
+            SetTabUnread(0);
             snapshot = null;
             drafts.Clear();
             SelectRoom(0, false);
@@ -230,10 +230,7 @@ namespace Tongwang
                 tooltip.SetToolTip(connection, onMesh ? incoming.network_error : origin);
                 var currentRoom = SelectedRoom;
                 NotifyRooms(unread.Observe(Rooms, Viewing ? activeRoom : 0));
-                int pending = Rooms.Sum(room => room.unread);
-                badge.Text = CountText(pending);
-                badge.Visible = pending > 0;
-                tray.Text = pending > 0 ? "同网 · " + CountText(pending) + " 条未读" : "同网";
+                SetTabUnread(Rooms.Sum(room => room.unread));
 
                 if (roomId != 0 && version == roomVersion)
                 {

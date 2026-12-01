@@ -97,9 +97,9 @@
   <dialog id="find-dialog" aria-labelledby="find-title">
     <div class="dialog-content">
       <div class="dialog-heading"><h2 id="find-title">找人</h2><button class="icon-button close" type="button" data-close aria-label="关闭">×</button></div>
-      <label for="find-query">搜索昵称</label>
-      <input id="find-query" type="search" placeholder="输入昵称或 IP" autocomplete="off">
-      <div id="find-results" class="person-results"></div>
+      <label for="find-query">局域网在线人员</label>
+      <input id="find-query" type="search" aria-label="按昵称或 IP 筛选" placeholder="按昵称或 IP 筛选" autocomplete="off">
+      <div id="find-results" class="person-results" role="region" aria-label="局域网在线人员"></div>
     </div>
   </dialog>
 

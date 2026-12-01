@@ -149,7 +149,7 @@ internal static class VerifyPortable
         using (var window = (Form)Activator.CreateInstance(windowType, true))
         {
             window.CreateControl();
-            Check(window.TopMost && window.Width == 132, "The client did not load its floating window from the standalone EXE");
+            Check(window.TopMost && window.Width == window.Height && window.Width <= 80, "The standalone EXE did not load the compact circular float");
             window.Close();
         }
 

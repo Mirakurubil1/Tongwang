@@ -517,9 +517,8 @@ async function sendFile(event) {
   }
 }
 
-function matchesPeople(query) {
-  const text = query.trim().toLocaleLowerCase();
-  return text ? state.people.filter(person => (person.name + " " + person.ip).toLocaleLowerCase().includes(text)) : [];
+function matchesPerson(person, filter) {
+  return (person.name + " " + person.ip).toLocaleLowerCase().includes(filter);
 }
 
 function personDetail(person) {
@@ -528,13 +527,13 @@ function personDetail(person) {
 }
 
 function renderFinder() {
-  const query = $("find-query").value;
-  const people = matchesPeople(query);
+  const filter = $("find-query").value.trim().toLocaleLowerCase();
+  const people = state.people.filter(person => person.online && matchesPerson(person, filter));
   const list = $("find-results");
   const focusedId = list.contains(document.activeElement) ? document.activeElement.dataset.person : null;
   list.replaceChildren();
   if (!people.length) {
-    list.append(element("p", "list-empty", query.trim() ? "没有匹配的人员。" : "输入昵称，查找在线或曾经发现的人员。"));
+    list.append(element("p", "list-empty", filter ? "没有匹配的在线人员。" : "当前局域网没有其他人在线。"));
   }
   for (const person of people) {
     const row = element("div", "find-result");
@@ -547,7 +546,7 @@ function renderFinder() {
     row.append(avatar(person.name, person.id, person.online), info, button);
     list.append(row);
   }
-  if (focusedId) list.querySelector('[data-person="' + focusedId + '"]')?.focus({ preventScroll: true });
+  if (focusedId) (list.querySelector('[data-person="' + focusedId + '"]') || $("find-query")).focus({ preventScroll: true });
 }
 
 function updateTopics() {
@@ -588,12 +587,12 @@ function renderChips() {
 }
 
 function renderMembers() {
-  const query = $("member-query").value;
+  const filter = $("member-query").value.trim().toLocaleLowerCase();
   const results = $("member-results");
-  const people = matchesPeople(query);
+  const people = filter ? state.people.filter(person => matchesPerson(person, filter)) : [];
   results.replaceChildren();
-  results.hidden = !query.trim();
-  if (query.trim() && !people.length) results.append(element("p", "list-empty", "没有匹配的成员。"));
+  results.hidden = !filter;
+  if (filter && !people.length) results.append(element("p", "list-empty", "没有匹配的成员。"));
   for (const person of people) {
     const label = element("label", "");
     const check = element("input", "");
