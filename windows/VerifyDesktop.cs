@@ -161,6 +161,7 @@ namespace Tongwang
                 Check(window.WindowState == FormWindowState.Maximized, "Reopening lost the maximized state");
                 maximize.PerformClick();
                 Check(window.WindowState == FormWindowState.Normal && window.Size == resized, "Restore lost the user's size");
+                VerifyHistoryResize(window, maximize);
                 window.Collapse();
                 Check(window.Bounds == initial, "Float did not return to its original bounds");
 
@@ -181,6 +182,53 @@ namespace Tongwang
                 window.Close();
             }
             Console.WriteLine("PASS: cat silhouette hit area, hover, single-click, double-click, drag and collapse.");
+        }
+
+        private static void VerifyHistoryResize(DesktopWindow window, Button maximize)
+        {
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            var messages = (List<ChatMessage>)typeof(DesktopWindow).GetField("MessageList", fields).GetValue(window);
+            string body = String.Concat(Enumerable.Repeat("核对 **联调结果** 和 `created_at` 字段。", 12));
+            for (int i = 0; i < 50; i++)
+                messages.Add(new ChatMessage { id = i + 1, sender = "测试", sender_id = 1, body = body });
+            typeof(DesktopWindow).GetMethod("ShowMessages", fields).Invoke(window, new object[] { false, messages.Count });
+            var timeline = (FlowLayoutPanel)typeof(DesktopWindow).GetField("timeline", fields).GetValue(window);
+            var cards = timeline.Controls.OfType<MessageCard>().ToArray();
+            int initialWidth = cards[0].Width, initialHeight = cards[0].Height, sizeChanges = 0;
+            int initialWindowWidth = window.Width;
+            foreach (var card in cards) card.SizeChanged += delegate { sizeChanges++; };
+
+            var elapsed = Stopwatch.StartNew();
+            SendMessage(window.Handle, 0x0231, IntPtr.Zero, IntPtr.Zero); // WM_ENTERSIZEMOVE
+            for (int step = 0; step < 24; step++) window.Width += 6;
+            long dragMilliseconds = elapsed.ElapsedMilliseconds;
+            SendMessage(window.Handle, 0x0232, IntPtr.Zero, IntPtr.Zero); // WM_EXITSIZEMOVE
+            elapsed.Stop();
+            Console.WriteLine("History resize: {0} changes to 50 cards over 24 width steps in {1} ms, final reflow {2} ms.", sizeChanges, dragMilliseconds, elapsed.ElapsedMilliseconds - dragMilliseconds);
+            Check(cards.All(card => card.Width > initialWidth && card.Height < initialHeight), "Chat history did not wrap at the final width");
+            Check(sizeChanges <= 3 * cards.Length, "Dragging repeatedly reflowed the entire history");
+
+            // Pump the real layout timer while keeping the synthetic conversation independent of the local node.
+            typeof(DesktopWindow).GetField("connecting", fields).SetValue(window, true);
+            SendMessage(window.Handle, 0x0231, IntPtr.Zero, IntPtr.Zero);
+            window.Width = initialWindowWidth;
+            WaitForLayout(() => cards.All(card => card.Width == initialWidth && card.Height == initialHeight));
+            SendMessage(window.Handle, 0x0232, IntPtr.Zero, IntPtr.Zero);
+            maximize.PerformClick();
+            WaitForLayout(() => cards.All(card => card.Width > initialWidth && card.Height < initialHeight));
+            maximize.PerformClick();
+            WaitForLayout(() => cards.All(card => card.Width == initialWidth && card.Height == initialHeight));
+        }
+
+        private static void WaitForLayout(Func<bool> ready)
+        {
+            var timeout = Stopwatch.StartNew();
+            while (!ready() && timeout.ElapsedMilliseconds < 5000)
+            {
+                Application.DoEvents();
+                Thread.Sleep(1);
+            }
+            Check(ready(), "Chat history did not settle at the new window size");
         }
 
         private static void VerifyMarkdown()

@@ -63,6 +63,7 @@ namespace Tongwang
         private readonly FlowLayoutPanel timeline = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, BackColor = Theme.Canvas };
         private readonly Panel thread = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Canvas };
         private readonly Timer hoverTimer = new Timer { Interval = 80 };
+        private readonly Timer messageResizeTimer = new Timer();
         private readonly Timer pollTimer = new Timer { Interval = 1250 };
         private readonly NotifyIcon tray = new NotifyIcon();
         private readonly ToolTip tooltip = new ToolTip();
@@ -80,6 +81,7 @@ namespace Tongwang
         private bool expanded;
         private bool selecting;
         private bool resizingMessages;
+        private int fittedMessageWidth;
         private int modalDepth;
         private int hoverTicks;
         private DateTime keepOpenUntil;
@@ -425,7 +427,7 @@ namespace Tongwang
                 await ConnectLocalAsync(false);
             };
             ResizeBegin += delegate { sizingWindow = true; };
-            ResizeEnd += delegate { sizingWindow = false; hoverTicks = 0; };
+            ResizeEnd += delegate { sizingWindow = false; hoverTicks = 0; FitMessageCards(); };
             SizeChanged += delegate { maximizeButton.Text = WindowState == FormWindowState.Maximized ? "还原" : "最大化"; };
             connectButton.Click += async delegate { await ConnectLocalAsync(true); };
             copyRoom.Click += delegate { if (SelectedRoom != null) CopyText(SelectedRoom.ai_ref, "会话识别信息已复制，可粘贴给 AI。"); };
@@ -469,7 +471,14 @@ namespace Tongwang
                 Collapse();
                 args.SuppressKeyPress = true;
             };
-            timeline.Resize += delegate { FitMessageCards(); };
+            messageResizeTimer.Tick += delegate { FitMessageCards(); };
+            timeline.Resize += delegate
+            {
+                if (!expanded || !frame.Visible || MessageWidth == fittedMessageWidth) return;
+                messageResizeTimer.Stop();
+                messageResizeTimer.Interval = sizingWindow ? 80 : 1;
+                messageResizeTimer.Start();
+            };
             timeline.Scroll += delegate { TryMarkRead(); };
             Activated += delegate { TryMarkRead(); };
         }
@@ -517,6 +526,7 @@ namespace Tongwang
         {
             if (!expanded) return;
             hoverTimer.Stop();
+            messageResizeTimer.Stop();
             frame.Hide();
             reopenMaximized = WindowState == FormWindowState.Maximized;
             if (reopenMaximized) WindowState = FormWindowState.Normal;
@@ -641,19 +651,23 @@ namespace Tongwang
             if ((args.State & DrawItemState.Focus) != 0) args.DrawFocusRectangle();
         }
 
+        private int MessageWidth { get { return Math.Max(120, timeline.ClientSize.Width - 35); } }
+
         private void FitMessageCards()
         {
-            if (!expanded || resizingMessages) return;
+            messageResizeTimer.Stop();
+            int width = MessageWidth;
+            if (!expanded || !frame.Visible || resizingMessages || width == fittedMessageWidth) return;
             resizingMessages = true;
             timeline.SuspendLayout();
             try
             {
-                int width = Math.Max(120, timeline.ClientSize.Width - 35);
                 foreach (Control item in timeline.Controls)
                 {
                     var card = item as MessageCard;
                     if (card != null) card.Fit(width);
                 }
+                fittedMessageWidth = width;
             }
             finally { timeline.ResumeLayout(); resizingMessages = false; }
         }
@@ -686,6 +700,7 @@ namespace Tongwang
                 else timeline.BringToFront();
             }
             finally { timeline.ResumeLayout(); }
+            fittedMessageWidth = 0;
             FitMessageCards();
             if (follow) ScrollBottom();
         }
@@ -730,6 +745,7 @@ namespace Tongwang
         protected override void OnFormClosed(FormClosedEventArgs args)
         {
             hoverTimer.Dispose();
+            messageResizeTimer.Dispose();
             pollTimer.Dispose();
             tray.Visible = false;
             tray.Dispose();
