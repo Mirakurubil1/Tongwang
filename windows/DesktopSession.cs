@@ -162,6 +162,7 @@ namespace Tongwang
             notificationRoom = 0;
             SetTabUnread(0);
             snapshot = null;
+            expandedFolders.Clear();
             drafts.Clear();
             SelectRoom(0, false);
         }
@@ -273,8 +274,9 @@ namespace Tongwang
 
         private void SelectRoom(long roomId, bool reveal)
         {
-            if (reveal && search.TextLength > 0) search.Clear();
-            if (roomId != activeRoom || roomId == 0)
+            if (reveal || roomId == 0) roomToReveal = roomId;
+            bool changed = roomId != activeRoom || roomId == 0;
+            if (changed)
             {
                 activeRoom = roomId;
                 roomVersion++;
@@ -287,8 +289,9 @@ namespace Tongwang
                 changingDraft = false;
                 ShowNote(null);
                 UpdateControls();
-                RebuildNavigation();
             }
+            if (reveal && search.TextLength > 0) search.Clear();
+            if (changed || reveal) RebuildNavigation();
             if (roomId > 0 && IsHandleCreated) BeginInvoke((Action)(async delegate { await RefreshAsync(); }));
         }
 
@@ -317,7 +320,7 @@ namespace Tongwang
             if (aiReference.Text != reference) aiReference.Text = reference;
             roomMore.Visible = room != null;
             connectButton.Enabled = !busy && !connecting;
-            findButton.Enabled = startButton.Enabled = available && !busy;
+            startButton.Enabled = available && !busy;
             deleteButton.Visible = room != null;
             deleteButton.Enabled = writable;
             topicButton.Visible = other != null;
@@ -369,18 +372,6 @@ namespace Tongwang
             peopleDialog = dialog;
             try { dialog.SetPeople(People); return OpenDialog(() => dialog.ShowDialog(this)); }
             finally { peopleDialog = null; }
-        }
-
-        private async Task FindPersonAsync()
-        {
-            if (!healthy || connecting || busy) return;
-            Person person;
-            using (var dialog = new FindPersonDialog())
-            {
-                if (ShowPeopleDialog(dialog) != DialogResult.OK) return;
-                person = dialog.SelectedPerson;
-            }
-            if (person != null) await StartRoomAsync(person);
         }
 
         private async Task StartRoomAsync(Person person)

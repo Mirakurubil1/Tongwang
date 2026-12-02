@@ -119,7 +119,7 @@ namespace Tongwang
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            VerifyOnlineFinder();
+            VerifyConversationPicker();
             VerifyFloatingPixels();
             using (var window = new DesktopWindow())
             {
@@ -160,6 +160,7 @@ namespace Tongwang
                 Mouse(window, LeftUp, center, center);
                 dropped.Offset(-20, 0);
                 Check(window.Bounds == dropped, "Dragging the second press of a double-click should only move the float");
+                VerifySidebarFolders(window);
                 window.Close();
             }
             Console.WriteLine("PASS: cat silhouette hit area, hover, single-click, double-click, drag and collapse.");
@@ -190,31 +191,78 @@ namespace Tongwang
             return SendMessage(window.Handle, 0x0084, IntPtr.Zero, new IntPtr((point.Y << 16) | (point.X & 0xffff))).ToInt32();
         }
 
-        private static void VerifyOnlineFinder()
+        private static void VerifyConversationPicker()
         {
             var a = new Person { id = 1, name = "阿宁", ip = "192.0.2.11", online = true };
             var b = new Person { id = 2, name = "小陈", ip = "192.0.2.12", online = true };
             var offline = new Person { id = 3, name = "阿南", ip = "192.0.2.13", online = false };
-            using (var finder = new FindPersonDialog())
+            using (var dialog = new StartRoomDialog(null, new Room[0], "我"))
             {
-                var list = finder.Controls.OfType<ListBox>().Single();
-                var search = finder.Controls.OfType<TextBox>().Single();
-                finder.SetPeople(new[] { a, b, offline });
-                Check(list.Items.Count == 2 && list.Items.Contains(a) && list.Items.Contains(b), "Opening Find must list all online peers");
-                search.Text = "阿";
-                Check(list.Items.Count == 1 && finder.SelectedPerson.id == a.id, "Nickname search included an offline peer");
-                search.Text = ".12";
-                Check(list.Items.Count == 1 && finder.SelectedPerson.id == b.id, "IP filter selected the wrong person");
+                var list = dialog.Controls.OfType<Panel>().SelectMany(panel => panel.Controls.Cast<Control>())
+                    .OfType<ListBox>().Single(item => item.AccessibleName == "聊天对象");
+                var search = list.Parent.Controls.OfType<SearchBox>().Single();
+                var topic = list.Parent.Controls.OfType<ComboBox>().Single();
+                dialog.SetPeople(new[] { offline, a, b });
+                Check(list.Items.Count == 3 && list.Items[2] == offline, "Conversation picker should show online peers first");
+                search.Text = "小陈";
+                Check(list.Items.Count == 1 && dialog.PersonId == b.id, "Nickname search chose the wrong person");
+                search.Text = ".11";
+                Check(list.Items.Count == 1 && dialog.PersonId == a.id, "IP search chose the wrong person");
+                topic.Text = "文件";
+                dialog.SetPeople(new[] { a, b, new Person { id = 3, name = "阿南", ip = offline.ip, online = true } });
+                Check(dialog.PersonId == a.id && dialog.TopicName == "文件", "Presence refresh cleared the selected topic");
                 search.Clear();
-                Check(list.Items.Count == 2, "Clearing the filter did not restore online peers");
-                finder.SetPeople(new[] { a, offline });
-                Check(list.Items.Count == 1 && list.Items.Contains(a) && finder.SelectedPerson == null, "A departing peer silently redirected the selection");
-                finder.SetPeople(new[] { offline });
-                Check(list.Items.Count == 0 && !((Button)finder.AcceptButton).Enabled, "Empty online list allowed a chat");
-                finder.SetPeople(new[] { offline, b });
-                Check(list.Items.Count == 1 && finder.SelectedPerson.id == b.id, "A newly online peer did not appear");
+                dialog.SetPeople(new[] { b, offline });
+                Check(dialog.PersonId == 0 && !((Button)dialog.AcceptButton).Enabled, "A departing peer silently redirected a private conversation");
+                search.Text = "不存在";
+                Check(list.Items.Count == 0 && !((Button)dialog.AcceptButton).Enabled, "No search matches should disable starting a chat");
             }
-            Console.WriteLine("PASS: live online finder, nickname and IP filters, empty state and selection during presence changes.");
+            Console.WriteLine("PASS: combined conversation picker, nickname and IP search, and presence refresh.");
+        }
+
+        private static void VerifySidebarFolders(DesktopWindow window)
+        {
+            const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(DesktopWindow);
+            var list = (ListBox)type.GetField("navigation", privateInstance).GetValue(window);
+            var search = (SearchBox)type.GetField("search", privateInstance).GetValue(window);
+            var rebuild = type.GetMethod("RebuildNavigation", privateInstance);
+            var toggle = type.GetMethod("ToggleNavigationFolder", privateInstance);
+            var active = type.GetField("activeRoom", privateInstance);
+            var snapshot = new ChatState
+            {
+                me = new Person { id = 1, name = "我" },
+                people = new[]
+                {
+                    new Person { id = 2, name = "阿宁", ip = "192.0.2.11", online = true },
+                    new Person { id = 3, name = "小陈", ip = "192.0.2.12", online = true }
+                },
+                rooms = new[]
+                {
+                    new Room { id = 10, kind = "direct", name = "合同", members = new long[] { 1, 2 }, unread = 2 },
+                    new Room { id = 11, kind = "direct", name = "进度", members = new long[] { 1, 2 }, unread = 3 },
+                    new Room { id = 12, kind = "direct", name = "图片", members = new long[] { 1, 3 } },
+                    new Room { id = 13, kind = "group", name = "团队", members = new long[] { 1, 2, 3 } }
+                }
+            };
+            type.GetField("snapshot", privateInstance).SetValue(window, snapshot);
+            rebuild.Invoke(window, null);
+            Check(list.Items.Count == 3 && list.Items[0].ToString().Contains("192.0.2.11") &&
+                list.Items[2].ToString().Contains("群聊"), "Sidebar should start with IP folders and one group folder");
+            var folder = list.Items[0];
+            Check((int)folder.GetType().GetField("Unread", privateInstance).GetValue(folder) == 5,
+                "Folder unread count did not aggregate the conversations");
+            toggle.Invoke(window, new[] { folder });
+            Check(list.Items.Count == 5 && list.Items[1].ToString().Contains("合同") &&
+                list.Items[2].ToString().Contains("进度"), "Expanding an IP did not reveal its conversations");
+            search.Text = "合同";
+            Check(list.Items.Count == 2 && list.Items[0].ToString().Contains("192.0.2.11"), "Search did not retain the matching conversation's folder");
+            search.Clear();
+            active.SetValue(window, 10L);
+            toggle.Invoke(window, new[] { list.Items[0] });
+            rebuild.Invoke(window, null);
+            Check(list.Items.Count == 3 && (long)active.GetValue(window) == 10L, "Collapsing a folder changed the open conversation");
+            Console.WriteLine("PASS: IP folders, unread aggregation, filtering, and collapsed state on refresh.");
         }
 
         private static async Task VerifyChat(string python, string fixtureCode, string folder)
