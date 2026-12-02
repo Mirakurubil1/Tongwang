@@ -3,12 +3,12 @@ using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace Tongwang
+namespace Bingliao
 {
     internal static class AppPaths
     {
-        internal const string Product = "同网";
-        internal const string Version = "2.0.0";
+        internal const string Product = "并聊";
+        internal const string Version = "2.0.1";
         internal const string Marker = ".tongwang-install";
         internal const string RegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Tongwang";
         internal static string Local { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }

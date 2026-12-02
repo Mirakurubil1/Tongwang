@@ -14,7 +14,7 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-namespace Tongwang
+namespace Bingliao
 {
     internal sealed class FixtureProcess : IDisposable
     {
@@ -120,6 +120,7 @@ namespace Tongwang
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             VerifyConversationPicker();
+            VerifyImageCard();
             VerifyFloatingPixels();
             using (var window = new DesktopWindow())
             {
@@ -164,6 +165,24 @@ namespace Tongwang
                 window.Close();
             }
             Console.WriteLine("PASS: cat silhouette hit area, hover, single-click, double-click, drag and collapse.");
+        }
+
+        private static void VerifyImageCard()
+        {
+            var message = new ChatMessage { file_name = "preview.PNG", file_size = 1800 };
+            using (var card = new MessageCard(message, false, SystemFonts.DefaultFont, SystemFonts.DefaultFont))
+            {
+                Check(card.NeedsPreview, "The image attachment did not request a thumbnail");
+                card.BeginPreview();
+                card.SetPreview(new Bitmap(300, 150));
+                card.Fit(540);
+                var picture = card.Controls.OfType<PictureBox>().Single();
+                Check(picture.Visible && picture.Size == new Size(300, 150), "The image thumbnail was not displayed at the expected size");
+                Check(card.Controls.OfType<Button>().Single().Top > picture.Bottom, "The original download overlaps the thumbnail");
+            }
+            message.file_size = ImageAttachment.ByteLimit + 1;
+            Check(!ImageAttachment.CanPreview(message), "An oversized attachment was queued for preview");
+            Console.WriteLine("PASS: Inline thumbnail layout and original download placement.");
         }
 
         private static void VerifyFloatingPixels()
@@ -310,6 +329,20 @@ namespace Tongwang
                 Check(tracker.Observe(b.rooms, files).Length == 0, "Currently visible conversation should not alert");
                 await bob.DownloadAsync(attachment.id, received);
                 Check(File.ReadAllBytes(received).SequenceEqual(original), "Native download was different from upload");
+
+                string png = Path.Combine(folder, "preview.png");
+                using (var sample = new Bitmap(640, 320))
+                    sample.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+                await alice.UploadAsync(files, png);
+                var image = (await bob.StateAsync(files, 0, 0)).messages.Single(message => message.file_name == "preview.png");
+                using (var thumbnail = await ImageAttachment.LoadAsync(bob, image.id, ImageAttachment.ThumbnailSize, CancellationToken.None))
+                    Check(thumbnail.Size == new Size(300, 150), "PNG thumbnail did not preserve aspect ratio");
+                using (var preview = await ImageAttachment.LoadAsync(bob, image.id, ImageAttachment.ViewerSize, CancellationToken.None))
+                    Check(preview.Size == new Size(640, 320), "Opening the image showed the thumbnail instead of the larger preview");
+                await bob.DownloadAsync(image.id, received + ".png");
+                Check(File.ReadAllBytes(received + ".png").SequenceEqual(File.ReadAllBytes(png)), "Image download changed the original bytes");
+                Console.WriteLine("PASS: Received PNG thumbnail, full-size preview, and original image download.");
+
                 await bob.DeleteAsync(work);
                 b = await bob.StateAsync(0, 0, 0);
                 Check(!b.rooms.Any(room => room.id == work) && b.rooms.Any(room => room.id == files), "Delete affected a neighboring topic");

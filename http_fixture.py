@@ -6,7 +6,7 @@ import tempfile
 from http.client import HTTPResponse
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent / "tongwang"))
+sys.path.insert(0, str(Path(__file__).parent / "bingliao"))
 from server import ChatHandler, ChatServer
 
 

@@ -120,7 +120,7 @@ class Network:
                 except OSError:
                     continue
             if not joined:
-                raise OSError("无法在本机网卡上加入同网局域网发现组。")
+                raise OSError("无法在本机网卡上加入并聊局域网发现组。")
             self.interfaces = joined
             self.udp.settimeout(.3)
         except BaseException:

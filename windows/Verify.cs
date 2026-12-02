@@ -11,7 +11,7 @@ internal static class InstallerTest
 
     private static void Install(Assembly setup, MethodInfo method, string folder, Action integrate)
     {
-        using (var stream = setup.GetManifestResourceStream("Tongwang.payload"))
+        using (var stream = setup.GetManifestResourceStream("Bingliao.payload"))
             method.Invoke(null, new object[] { stream, folder, integrate });
     }
 
@@ -20,9 +20,9 @@ internal static class InstallerTest
     {
         var setup = Assembly.LoadFrom(args[0]);
         string fixture = args[1];
-        string app = Path.Combine(fixture, "Tongwang");
+        string app = Path.Combine(fixture, "Bingliao");
         string data = Path.Combine(fixture, "user-data");
-        var implementation = setup.GetType("Tongwang.Installation", true);
+        var implementation = setup.GetType("Bingliao.Installation", true);
         var install = implementation.GetMethod("Install", BindingFlags.Static | BindingFlags.NonPublic);
         Action withoutShellUpdates = () => { };
         Install(setup, install, app, withoutShellUpdates);

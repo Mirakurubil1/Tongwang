@@ -6,7 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace Tongwang
+namespace Bingliao
 {
     internal static class FloatingPlacement
     {
@@ -75,6 +75,7 @@ namespace Tongwang
         private bool expanded;
         private bool selecting;
         private bool resizingMessages;
+        private int thumbnailRequests;
         private int modalDepth;
         private int hoverTicks;
         private DateTime keepOpenUntil;
@@ -180,7 +181,7 @@ namespace Tongwang
         private void MakeFrame()
         {
             var mark = BrandMark();
-            var brand = Theme.Label("同网");
+            var brand = Theme.Label("并聊");
             brand.Font = new Font(Font.FontFamily, 14f, FontStyle.Bold);
             var header = new TableLayoutPanel { Dock = DockStyle.Top, Height = 54, ColumnCount = 5, RowCount = 1, BackColor = Color.White, Padding = new Padding(12, 0, 10, 0) };
             header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -362,7 +363,7 @@ namespace Tongwang
             aiReference.Font = new Font("Consolas", 9f);
             aiDetails.Controls.Add(aiReference, 1, 1);
             aiDetails.SetColumnSpan(aiReference, 3);
-            var hint = Theme.Label("复制标识后，粘贴到装有同网 Skill 的本地 AI 对话。", true);
+            var hint = Theme.Label("复制标识后，粘贴到装有并聊 Skill 的本地 AI 对话。", true);
             hint.Font = captionFont;
             aiDetails.Controls.Add(hint, 0, 2);
             aiDetails.SetColumnSpan(hint, 4);
@@ -385,7 +386,7 @@ namespace Tongwang
         private void MakeTray()
         {
             tray.Icon = Icon;
-            tray.Text = "同网";
+            tray.Text = "并聊";
             tray.ContextMenuStrip = trayMenu;
             trayMenu.Items.Add("打开会话", null, delegate { Expand(true); });
             trayMenu.Items.Add(trayPin);
@@ -394,7 +395,7 @@ namespace Tongwang
             trayMenu.Items.Add(connectButton);
             trayMenu.Items.Add("旧版主机连接", null, async delegate { Expand(true); await ChangeConnectionAsync(); });
             trayMenu.Items.Add(new ToolStripSeparator());
-            trayMenu.Items.Add("退出同网", null, delegate { Close(); });
+            trayMenu.Items.Add("退出并聊", null, delegate { Close(); });
             tray.DoubleClick += delegate { Expand(true); };
             tray.BalloonTipClicked += delegate
             {
@@ -420,10 +421,10 @@ namespace Tongwang
             roomMore.Click += delegate { roomMenu.Show(roomMore, new Point(0, roomMore.Height)); };
             skillButton.Click += delegate
             {
-                using (var picker = new SaveFileDialog { Title = "下载同网 AI Skill", FileName = "tongwang-skill.zip", Filter = "Skill 压缩包|*.zip" })
+                using (var picker = new SaveFileDialog { Title = "下载并聊 AI Skill", FileName = "bingliao-skill.zip", Filter = "Skill 压缩包|*.zip" })
                 {
                     if (OpenDialog(() => picker.ShowDialog(this)) != DialogResult.OK) return;
-                    try { File.Copy(Path.Combine(node.Root, "tongwang-skill.zip"), picker.FileName, true); ShowNote("Skill 已保存。"); }
+                    try { File.Copy(Path.Combine(node.Root, "bingliao-skill.zip"), picker.FileName, true); ShowNote("Skill 已保存。"); }
                     catch (Exception error) { ShowNote(error.Message, true); }
                 }
             };
@@ -469,8 +470,9 @@ namespace Tongwang
                 Collapse();
                 args.SuppressKeyPress = true;
             };
-            timeline.Resize += delegate { FitMessageCards(); };
-            timeline.Scroll += delegate { TryMarkRead(); };
+            timeline.Resize += delegate { FitMessageCards(); QueueImagePreviews(); };
+            timeline.Scroll += delegate { TryMarkRead(); QueueImagePreviews(); };
+            timeline.MouseWheel += delegate { QueueImagePreviews(); };
             Activated += delegate { TryMarkRead(); };
         }
 
@@ -508,6 +510,7 @@ namespace Tongwang
                 Activate();
             }
             TryMarkRead();
+            QueueImagePreviews();
         }
 
         internal void Collapse()
@@ -708,6 +711,45 @@ namespace Tongwang
             finally { timeline.ResumeLayout(); resizingMessages = false; }
         }
 
+        private void QueueImagePreviews()
+        {
+            if (!expanded || !healthy || api == null || !timeline.Visible || thumbnailRequests >= 2) return;
+            var visible = timeline.ClientRectangle;
+            foreach (var card in timeline.Controls.OfType<MessageCard>()
+                .Where(card => card.NeedsPreview && card.Bounds.IntersectsWith(visible)).Take(2 - thumbnailRequests).ToArray())
+                LoadImageThumbnail(card, api);
+        }
+
+        private async void LoadImageThumbnail(MessageCard card, ChatApi current)
+        {
+            card.BeginPreview();
+            thumbnailRequests++;
+            Bitmap bitmap = null;
+            using (var cancellation = new System.Threading.CancellationTokenSource())
+            {
+                EventHandler cancel = delegate { cancellation.Cancel(); };
+                card.Disposed += cancel;
+                try
+                {
+                    bitmap = await ImageAttachment.LoadAsync(current, card.MessageId, ImageAttachment.ThumbnailSize, cancellation.Token);
+                    if (IsDisposed || card.IsDisposed || api != current) return;
+                    bool follow = NearBottom();
+                    card.SetPreview(bitmap);
+                    bitmap = null;
+                    FitMessageCards();
+                    if (follow) ScrollBottom();
+                }
+                catch (Exception) { /* Keep the download button usable if preview fails. */ }
+                finally
+                {
+                    card.Disposed -= cancel;
+                    if (bitmap != null) bitmap.Dispose();
+                    thumbnailRequests--;
+                    if (!IsDisposed) QueueImagePreviews();
+                }
+            }
+        }
+
         private void ShowMessages(bool append, int added)
         {
             bool follow = !append || NearBottom();
@@ -727,6 +769,7 @@ namespace Tongwang
                 {
                     var card = new MessageCard(message, message.sender_id == (snapshot == null ? 0 : snapshot.me.id), Font, captionFont);
                     if (!String.IsNullOrEmpty(message.file_name)) card.FileClicked += async delegate { await DownloadAsync(message); };
+                    if (card.NeedsPreview) card.ImageClicked += async delegate { await OpenImageAsync(message); };
                     card.CopyClicked += delegate { CopyText(message.body, "消息已复制。"); };
                     timeline.Controls.Add(card);
                 }
@@ -738,6 +781,7 @@ namespace Tongwang
             finally { timeline.ResumeLayout(); }
             FitMessageCards();
             if (follow) ScrollBottom();
+            QueueImagePreviews();
         }
 
         private bool NearBottom()
@@ -772,7 +816,7 @@ namespace Tongwang
             if (fresh.Length == 0) return;
             notificationRoom = fresh[0].id;
             string heading = fresh.Length > 1 ? fresh.Length + " 个会话有新消息" : DisplayRoom(fresh[0]);
-            tray.ShowBalloonTip(4500, "同网 · 新消息", heading, ToolTipIcon.None);
+            tray.ShowBalloonTip(4500, "并聊 · 新消息", heading, ToolTipIcon.None);
         }
 
         private static string CountText(int value) { return value > 99 ? "99+" : value.ToString(); }
@@ -886,14 +930,20 @@ namespace Tongwang
         private readonly Label sender;
         private readonly Label senderAvatar;
         private readonly Control bubble;
+        private readonly PictureBox thumbnail;
         private readonly bool own;
         private readonly ContextMenuStrip context;
+        private bool previewRequested;
+        internal readonly long MessageId;
+        internal bool NeedsPreview { get { return thumbnail != null && !previewRequested; } }
         internal event EventHandler FileClicked;
+        internal event EventHandler ImageClicked;
         internal event EventHandler CopyClicked;
 
         internal MessageCard(ChatMessage message, bool own, Font bodyFont, Font detailFont)
         {
             this.own = own;
+            MessageId = message.id;
             Margin = new Padding(4, 2, 4, 7);
             sender = Theme.Label((own ? "你" : message.sender) + "  " + DateTimeOffset.FromUnixTimeSeconds(message.created_at).LocalDateTime.ToString("MM-dd HH:mm"), true);
             sender.Font = detailFont;
@@ -911,6 +961,13 @@ namespace Tongwang
                 file.AutoEllipsis = true;
                 file.Click += delegate { if (FileClicked != null) FileClicked(this, EventArgs.Empty); };
                 bubble = file;
+                if (ImageAttachment.CanPreview(message))
+                {
+                    thumbnail = new PictureBox { SizeMode = PictureBoxSizeMode.Zoom, Visible = false,
+                        Cursor = Cursors.Hand, AccessibleName = "查看图片 " + message.file_name };
+                    thumbnail.Click += delegate { if (ImageClicked != null) ImageClicked(this, EventArgs.Empty); };
+                    Controls.Add(thumbnail);
+                }
             }
             else
             {
@@ -926,6 +983,16 @@ namespace Tongwang
             Controls.Add(bubble);
         }
 
+        internal void BeginPreview() { previewRequested = true; }
+
+        internal void SetPreview(Bitmap image)
+        {
+            var previous = thumbnail.Image;
+            thumbnail.Image = image;
+            thumbnail.Visible = true;
+            if (previous != null) previous.Dispose();
+        }
+
         internal void Fit(int width)
         {
             bool file = bubble is Button;
@@ -936,12 +1003,21 @@ namespace Tongwang
             int bubbleWidth = Math.Min(max, Math.Max(file ? 170 : 54, measured.Width + 21));
             int bubbleHeight = file ? 37 : Math.Max(30, measured.Height + 14);
             int x = own ? width - bubbleWidth - 2 : left;
-            Size = new Size(width, bubbleHeight + 23);
+            int bubbleTop = 22;
+            int contentWidth = bubbleWidth;
+            if (thumbnail != null && thumbnail.Image != null)
+            {
+                var size = ImageAttachment.Fit(thumbnail.Image.Size, new Size(max, ImageAttachment.ThumbnailSize.Height));
+                thumbnail.SetBounds(own ? width - size.Width - 2 : left, bubbleTop, size.Width, size.Height);
+                bubbleTop += size.Height + 6;
+                contentWidth = Math.Max(contentWidth, size.Width);
+            }
+            Size = new Size(width, bubbleTop + bubbleHeight + 1);
             if (senderAvatar != null) senderAvatar.SetBounds(2, 6, 29, 29);
-            var captionWidth = Math.Min(width - left, Math.Max(170, bubbleWidth));
+            var captionWidth = Math.Min(width - left, Math.Max(170, contentWidth));
             sender.TextAlign = own ? ContentAlignment.MiddleRight : ContentAlignment.MiddleLeft;
             sender.SetBounds(own ? width - captionWidth - 2 : left, 0, captionWidth, 21);
-            bubble.SetBounds(x, 22, bubbleWidth, bubbleHeight);
+            bubble.SetBounds(x, bubbleTop, bubbleWidth, bubbleHeight);
         }
 
         private sealed class BubbleLabel : Label
@@ -967,6 +1043,12 @@ namespace Tongwang
         protected override void Dispose(bool disposing)
         {
             if (disposing && context != null) context.Dispose();
+            if (disposing && thumbnail != null && thumbnail.Image != null)
+            {
+                var image = thumbnail.Image;
+                thumbnail.Image = null;
+                image.Dispose();
+            }
             base.Dispose(disposing);
         }
     }

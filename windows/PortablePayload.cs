@@ -5,14 +5,14 @@ using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 
-namespace Tongwang
+namespace Bingliao
 {
     internal static class PortablePayload
     {
         internal static string Prepare()
         {
             string cache = Path.Combine(AppPaths.UserRoot, "runtime-cache");
-            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Tongwang.portable"))
+            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Bingliao.portable"))
                 return Extract(stream, cache);
         }
 

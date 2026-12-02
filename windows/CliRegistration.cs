@@ -3,23 +3,25 @@ using System.IO;
 using System.Linq;
 using System.Text;
 
-namespace Tongwang
+namespace Bingliao
 {
     internal static class CliRegistration
     {
+        private static readonly string[] LauncherNames = { "bingliao.exe", "tongwang.exe" };
         private static string Bin { get { return Path.Combine(AppPaths.UserRoot, "bin"); } }
 
         internal static void Publish(string root, string desktop)
         {
             Directory.CreateDirectory(Bin);
-            string source = Path.Combine(root, "bin", "tongwang.exe");
-            string dest = Path.Combine(Bin, "tongwang.exe");
-            if (!File.Exists(dest) || !File.ReadAllBytes(source).SequenceEqual(File.ReadAllBytes(dest)))
+            byte[] launcher = File.ReadAllBytes(Path.Combine(root, "bin", LauncherNames[0]));
+            foreach (var name in LauncherNames)
             {
+                string dest = Path.Combine(Bin, name);
+                if (File.Exists(dest) && launcher.SequenceEqual(File.ReadAllBytes(dest))) continue;
                 string temp = dest + "." + Guid.NewGuid().ToString("N");
                 try
                 {
-                    File.Copy(source, temp);
+                    File.WriteAllBytes(temp, launcher);
                     if (File.Exists(dest)) File.Replace(temp, dest, null);
                     else File.Move(temp, dest);
                 }
@@ -37,7 +39,7 @@ namespace Tongwang
             string owner = Path.GetFullPath(File.ReadAllText(pointer)).TrimEnd(Path.DirectorySeparatorChar);
             if (!String.Equals(owner, Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)) return;
             UpdatePath(false);
-            foreach (var name in new[] { "tongwang.exe", "runtime.path", "desktop.path" }) File.Delete(Path.Combine(Bin, name));
+            foreach (var name in LauncherNames.Concat(new[] { "runtime.path", "desktop.path" })) File.Delete(Path.Combine(Bin, name));
             if (!Directory.EnumerateFileSystemEntries(Bin).Any()) Directory.Delete(Bin);
         }
 

@@ -5,7 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace Tongwang
+namespace Bingliao
 {
     internal static class Theme
     {
@@ -104,7 +104,7 @@ namespace Tongwang
         private readonly TextBox field = new TextBox { MaxLength = 24 };
         internal string Nickname { get { return field.Text.Trim(); } }
 
-        internal NicknameDialog(string previous) : base("设置同网昵称", 340, 142)
+        internal NicknameDialog(string previous) : base("设置并聊昵称", 340, 142)
         {
             Add(Theme.Label("同事可以通过这个昵称找到你。"), 18, 10, 304, 28);
             field.Text = previous ?? "";

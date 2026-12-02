@@ -1,11 +1,11 @@
 using System;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyTitle("同网桌面聊天")]
-[assembly: System.Reflection.AssemblyProduct("同网")]
-[assembly: System.Reflection.AssemblyVersion("2.0.0.0")]
+[assembly: System.Reflection.AssemblyTitle("并聊桌面聊天")]
+[assembly: System.Reflection.AssemblyProduct("并聊")]
+[assembly: System.Reflection.AssemblyVersion("2.0.1.0")]
 
-namespace Tongwang
+namespace Bingliao
 {
     internal static class Launcher
     {
@@ -18,7 +18,7 @@ namespace Tongwang
             {
                 if (!appLock.Acquired)
                 {
-                    AppPaths.ShowProblem("同网已运行，或正在安装。请查看桌面浮窗或系统托盘图标。");
+                    AppPaths.ShowProblem("并聊已运行，或正在安装。请查看桌面浮窗或系统托盘图标。");
                     return;
                 }
                 Application.Run(new DesktopWindow());

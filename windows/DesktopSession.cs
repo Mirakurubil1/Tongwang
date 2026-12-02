@@ -4,10 +4,11 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace Tongwang
+namespace Bingliao
 {
     internal sealed class UnreadTracker
     {
@@ -59,6 +60,7 @@ namespace Tongwang
         private bool loadingOlder;
         private bool changingDraft;
         private bool markingRead;
+        private bool openingImage;
         private long activeRoom;
         private long clearedThrough;
         private long readThrough;
@@ -258,6 +260,7 @@ namespace Tongwang
                 UpdateControls();
                 RebuildNavigation();
                 TryMarkRead();
+                QueueImagePreviews();
             }
             catch (Exception error)
             {
@@ -332,7 +335,7 @@ namespace Tongwang
             roomTitle.Text = room == null ? "选择会话" : DisplayRoom(room);
             roomCaption.Text = room == null ? "" : other == null ? (room.members == null ? "群聊" : room.members.Length + " 位成员 · 群聊")
                 : ((String.IsNullOrEmpty(room.name) ? "私聊" : other.name) + "  ·  " + LanAddress.Display(other.ip, InviteAddress) + (other.online ? "  ·  在线" : "  ·  离线"));
-            placeholder.Text = api == null ? "设置昵称后，同网会自动发现局域网里的人员。"
+            placeholder.Text = api == null ? "设置昵称后，并聊会自动发现局域网里的人员。"
                 : activeRoom == 0 ? "从左侧选择会话，或点「发起会话」开始聊天。"
                 : roomLoaded ? "还没有消息，打个招呼吧。" : "正在读取会话…";
         }
@@ -424,6 +427,34 @@ namespace Tongwang
                 ShowNote("文件已发送。");
                 if (activeRoom == roomId) ScrollBottom();
             }, "正在传输 " + Path.GetFileName(filename) + "…");
+        }
+
+        private async Task OpenImageAsync(ChatMessage message)
+        {
+            if (openingImage || busy || !healthy || api == null) return;
+            var current = api;
+            int version = roomVersion;
+            openingImage = true;
+            ShowNote("正在打开图片…");
+            try
+            {
+                using (var image = await ImageAttachment.LoadAsync(current, message.id, ImageAttachment.ViewerSize, CancellationToken.None))
+                {
+                    if (IsDisposed || api != current || version != roomVersion) return;
+                    ShowNote(null);
+                    using (var preview = new ImagePreviewDialog(message.file_name, image, Screen.FromControl(this).WorkingArea.Size))
+                    {
+                        if (OpenDialog(() => preview.ShowDialog(this)) == DialogResult.OK)
+                            await DownloadAsync(message);
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                if (!IsDisposed && api == current && version == roomVersion)
+                    ShowNote("图片预览失败，可点文件名下载原图。", true);
+            }
+            finally { openingImage = false; }
         }
 
         private async Task DownloadAsync(ChatMessage message)

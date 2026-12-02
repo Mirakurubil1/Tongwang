@@ -539,7 +539,7 @@ def local_addresses(host):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="同网 · 局域网聊天")
+    parser = argparse.ArgumentParser(description="并聊 · 局域网聊天")
     parser.add_argument("--host", default="0.0.0.0", help="监听的 IPv4 地址")
     parser.add_argument("--port", type=int, default=8765, help="监听端口，默认 8765")
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data", help="数据目录")
@@ -549,11 +549,11 @@ def main():
     try:
         server = ChatServer((args.host, args.port), args.data_dir.resolve())
     except OSError as exc:
-        parser.exit(1, f"无法启动同网: {exc}\n如果端口已被占用，可使用 --port 8766。\n")
+        parser.exit(1, f"无法启动并聊: {exc}\n如果端口已被占用，可使用 --port 8766。\n")
     with server:
         port = server.server_port
         addresses = server.addresses
-        print("\n同网已启动 · 按 Ctrl+C 停止。", flush=True)
+        print("\n并聊已启动 · 按 Ctrl+C 停止。", flush=True)
         for address in addresses:
             label = "本机" if ipaddress.ip_address(address).is_loopback else "局域网"
             print(f"  {label}   http://{address}:{port}", flush=True)
@@ -568,7 +568,7 @@ def main():
         try:
             server.serve_forever()
         except KeyboardInterrupt:
-            print("\n同网已停止。", flush=True)
+            print("\n并聊已停止。", flush=True)
 
 
 if __name__ == "__main__":

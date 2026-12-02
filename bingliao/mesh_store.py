@@ -142,7 +142,7 @@ class Store(ChatDatabase):
         person = db.execute("SELECT p.* FROM peer_keys k JOIN people p ON p.id=k.person WHERE k.key=?",
                             (self.key,)).fetchone()
         if person is None and required:
-            raise Problem("NICKNAME_REQUIRED", "请先设置自己的同网昵称。", 401)
+            raise Problem("NICKNAME_REQUIRED", "请先设置自己的并聊昵称。", 401)
         return person
 
     def profile(self, name, previous=None):

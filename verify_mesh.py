@@ -13,8 +13,8 @@ from zipfile import ZipFile
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-ROOT = Path(sys.argv[2]).resolve() if sys.argv[1:2] == ['--app-dir'] else Path(__file__).resolve().parent / 'tongwang'
-CLI = [str(ROOT/'bin'/'tongwang.exe')] if (ROOT/'bin'/'tongwang.exe').is_file() else [sys.executable, '-B', str(ROOT/'cli.py')]
+ROOT = Path(sys.argv[2]).resolve() if sys.argv[1:2] == ['--app-dir'] else Path(__file__).resolve().parent / 'bingliao'
+CLI = [str(ROOT/'bin'/'bingliao.exe')] if (ROOT/'bin'/'bingliao.exe').is_file() else [sys.executable, '-B', str(ROOT/'cli.py')]
 PYTHON = str(ROOT/'runtime'/'python.exe') if (ROOT/'runtime'/'python.exe').is_file() else sys.executable
 
 
@@ -107,7 +107,7 @@ def legacy_history(root, port):
 
 
 def main():
-    assert (ROOT / 'cli.py').is_file(), 'Missing Tongwang CLI entry point'
+    assert (ROOT / 'cli.py').is_file(), 'Missing Bingliao CLI entry point'
     with tempfile.TemporaryDirectory() as tmp, socket.socket(type=socket.SOCK_DGRAM) as probe:
         root = Path(tmp)
         probe.bind(('127.0.0.1', 0))
@@ -206,7 +206,7 @@ def main():
             skill = root / 'skill.zip'
             a.cli('skill', 'export', '--out', str(skill))
             with ZipFile(skill) as archive:
-                instructions = archive.read('tongwang-chat/SKILL.md').decode('utf-8')
+                instructions = archive.read('bingliao-chat/SKILL.md').decode('utf-8')
                 assert instructions.startswith('---') and instructions == a.cli('skill', 'show')['skill']
             print('PASS: three discovered peers, restart, offline relay, private topics, file delivery, CLI cursors, identity, Skill.')
         finally:

@@ -7,7 +7,7 @@ py -3 -c "import sys, cryptography; sys.exit(sys.version_info < (3, 10))" >nul 2
 if not errorlevel 1 goto launcher
 python -c "import sys, cryptography; sys.exit(sys.version_info < (3, 10))" >nul 2>&1
 if not errorlevel 1 goto python
-echo Install Python 3.10+ and cryptography, or open the bundled Tongwang desktop EXE.
+echo Install Python 3.10+ and cryptography, or open the bundled Bingliao desktop EXE.
 set "chat_exit=1"
 goto done
 

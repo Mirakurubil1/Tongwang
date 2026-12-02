@@ -16,7 +16,7 @@ internal static class VerifyPortable
 
     private static string Cli(string root, string data, string args)
     {
-        var info = new ProcessStartInfo(Path.Combine(root, "bin", "tongwang.exe"), args)
+        var info = new ProcessStartInfo(Path.Combine(root, "bin", "bingliao.exe"), args)
         {
             CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
@@ -93,9 +93,8 @@ internal static class VerifyPortable
                         var compact = window.Bounds;
                         Check(compact.Width == compact.Height && compact.Width <= 80, "Windows resized the visible circular float to " + compact.Size);
                         type.GetMethod("Expand",flags).Invoke(window,new object[]{false});
-                        var find = (Button)type.GetField("findButton",flags).GetValue(window);
                         var start = (Button)type.GetField("startButton",flags).GetValue(window);
-                        Check(find.Visible && find.Parent.ClientRectangle.Contains(find.Bounds), "Find people is clipped in the title bar");
+                        Check(type.GetField("findButton",flags) == null, "The duplicate Find button is still present");
                         Check(start.Visible && start.Parent.ClientRectangle.Contains(start.Bounds), "Start conversation is clipped in the sidebar");
                         var reference = (TextBox)type.GetField("aiReference",flags).GetValue(window);
                         var toggle = (Button)type.GetField("aiToggle",flags).GetValue(window);
@@ -107,7 +106,7 @@ internal static class VerifyPortable
                         Check(Cli(root,data,"whoami --json").Contains("桌面验收"), "GUI did not share identity with packaged CLI");
                         string exported = Path.Combine(fixture, "downloaded Skill.zip");
                         Cli(root,data,"skill export --out \"" + exported + "\" --json");
-                        Check(File.ReadAllBytes(exported).SequenceEqual(File.ReadAllBytes(Path.Combine(root,"tongwang-skill.zip"))), "Skill packages differ");
+                        Check(File.ReadAllBytes(exported).SequenceEqual(File.ReadAllBytes(Path.Combine(root,"bingliao-skill.zip"))), "Skill packages differ");
                         type.GetMethod("Collapse",flags).Invoke(window, null);
                         Check(window.Bounds == compact, "The visible float lost its circular size or position after closing chat");
                         step++;
@@ -141,14 +140,16 @@ internal static class VerifyPortable
         string fixture = args[1];
         string emptyFolder = Path.Combine(fixture, "single-file");
         Directory.CreateDirectory(emptyFolder);
-        string singleFile = Path.Combine(emptyFolder, "Tongwang.exe");
+        string singleFile = Path.Combine(emptyFolder, "Bingliao.exe");
         File.Copy(args[0], singleFile);
         var portable = Assembly.LoadFrom(singleFile);
-        Check(portable.EntryPoint.DeclaringType.FullName == "Tongwang.Launcher", "The EXE should open the client and not Setup");
+        Check(portable.EntryPoint.DeclaringType.FullName == "Bingliao.Launcher", "The EXE should open the client and not Setup");
+        var product = (AssemblyProductAttribute)Attribute.GetCustomAttribute(portable, typeof(AssemblyProductAttribute));
+        Check(product.Product == "并聊", "The portable EXE has the wrong product name");
 
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        var windowType = portable.GetType("Tongwang.DesktopWindow", true);
+        var windowType = portable.GetType("Bingliao.DesktopWindow", true);
         using (var window = (Form)Activator.CreateInstance(windowType, true))
         {
             window.CreateControl();
@@ -157,10 +158,10 @@ internal static class VerifyPortable
         }
 
         string cache = Path.Combine(fixture, "isolated cache");
-        var extract = portable.GetType("Tongwang.PortablePayload", true).GetMethod("Extract", BindingFlags.Static | BindingFlags.NonPublic);
+        var extract = portable.GetType("Bingliao.PortablePayload", true).GetMethod("Extract", BindingFlags.Static | BindingFlags.NonPublic);
         Func<string> prepare = delegate
         {
-            using (var resource = portable.GetManifestResourceStream("Tongwang.portable"))
+            using (var resource = portable.GetManifestResourceStream("Bingliao.portable"))
                 return (string)extract.Invoke(null, new object[] { resource, cache });
         };
         string installed = prepare();
@@ -173,6 +174,23 @@ internal static class VerifyPortable
         Check(Directory.GetDirectories(cache).Length == 1, "Abandoned extraction directories");
         Check(Directory.GetFiles(emptyFolder).Length == 1, "The client should leave its own folder untouched");
         Console.WriteLine("PASS: actual single EXE loads the desktop client and reuses or repairs the cached runtime.");
+
+        var cliRegistration = portable.GetType("Bingliao.CliRegistration", true);
+        const BindingFlags methods = BindingFlags.Static | BindingFlags.NonPublic;
+        string savedData = Environment.GetEnvironmentVariable("TONGWANG_DATA_DIR");
+        string cliData = Path.Combine(fixture, "cli-registration");
+        Environment.SetEnvironmentVariable("TONGWANG_DATA_DIR", cliData);
+        try
+        {
+            cliRegistration.GetMethod("Publish", methods).Invoke(null, new object[] { installed, singleFile });
+            string bin = Path.Combine(cliData, "client", "bin");
+            Check(File.ReadAllBytes(Path.Combine(bin, "bingliao.exe")).SequenceEqual(File.ReadAllBytes(Path.Combine(bin, "tongwang.exe"))),
+                "The legacy CLI command should continue to use the current launcher");
+            cliRegistration.GetMethod("Remove", methods).Invoke(null, new object[] { installed });
+            Check(!Directory.Exists(bin), "CLI cleanup left a published alias behind");
+        }
+        finally { Environment.SetEnvironmentVariable("TONGWANG_DATA_DIR", savedData); }
+        Console.WriteLine("PASS: the Bingliao command and legacy Tongwang alias are published together.");
 
         string data = Path.Combine(fixture, "chat data");
         string server = Path.Combine(installed, "server.py");
