@@ -224,10 +224,17 @@ def page(store, args, after=None):
             messages.append({"id": r["ref"], "sender_id": r["sender_id"], "sender": r["sender"],
                              "created_at": r["created_at"], "body": r["body"], "file_name": r["file_name"],
                              "file_size": r["file_size"], "cursor": marker(store, ref, "c", r["id"])})
-        room_info = db.execute("SELECT kind,name FROM rooms WHERE id=?", (room,)).fetchone()
-        name = room_info["name"] or db.execute("""SELECT p.name FROM members a JOIN people p ON p.id=a.person_id
-            WHERE a.room_id=? AND a.person_id!=?""", (room, member["person_id"])).fetchone()[0]
-        return {"room": {"ref": ref, "name": name, "kind": room_info["kind"]},
+        room_info = dict(db.execute("SELECT kind,name FROM rooms WHERE id=?", (room,)).fetchone())
+        room_info["ref"] = ref
+        if room_info["kind"] == "direct" or not room_info["name"]:
+            peer = db.execute("""SELECT p.name, COALESCE(s.seen,0)>=? AS online FROM members a
+                JOIN people p ON p.id=a.person_id LEFT JOIN peer_presence s ON s.person=p.id
+                WHERE a.room_id=? AND a.person_id!=? LIMIT 1""",
+                (now() - PRESENCE_SECONDS, room, member["person_id"])).fetchone()
+            room_info["name"] = room_info["name"] or peer["name"]
+            if room_info["kind"] == "direct":
+                room_info["peer_online"] = bool(peer["online"])
+        return {"room": room_info,
                 "me": {"id": "P-" + store.key, "name": store.me(db)["name"]}, "messages": messages,
                 "more": more, "older_cursor": marker(store, ref, "h", rows[0]["id"]) if rows else None,
                 "next_cursor": marker(store, ref, "c", next_id)}
@@ -384,11 +391,18 @@ def execute(args):
         cursor = args.after
         while True:
             batch = page(store, args, cursor)
-            if op == "wait" and (batch["messages"] or time.monotonic() >= deadline):
-                return batch
-            for msg in batch["messages"]:
-                print(json.dumps({"room": args.room, "message": msg, "cursor": msg["cursor"]}, ensure_ascii=False), flush=True)
             cursor = batch["next_cursor"]
+            offline = batch["room"].get("peer_online") is False and not batch["more"]
+            if op == "wait":
+                if offline:
+                    batch["event"] = "peer_offline"
+                if offline or batch["messages"] or time.monotonic() >= deadline:
+                    return batch
+            else:
+                for msg in batch["messages"]:
+                    print(json.dumps({"room": args.room, "message": msg, "cursor": msg["cursor"]}, ensure_ascii=False), flush=True)
+                if offline:
+                    return {"event": "peer_offline", "room": args.room, "cursor": cursor}
             if not batch["more"]:
                 time.sleep(.3)
     if op in ("send", "send-file"):
@@ -420,7 +434,8 @@ def main():
         elif args.command == "rooms" and args.action == "ref" and not getattr(args, "json", False):
             print(result["ref"])
         else:
-            print(json.dumps(result, ensure_ascii=False, indent=None if getattr(args,"json",False) else 2))
+            compact = args.command == "watch" or getattr(args, "json", False)
+            print(json.dumps(result, ensure_ascii=False, indent=None if compact else 2))
     except (RequestError, OSError, sqlite3.Error, ValueError, subprocess.SubprocessError) as exc:
         code = getattr(exc, "code", "INVALID_ARGUMENT" if isinstance(exc, (ValueError,RequestError)) else "IO_ERROR")
         print(json.dumps({"error": {"code": code, "message": getattr(exc,"message",None) or str(exc)}}, ensure_ascii=False))

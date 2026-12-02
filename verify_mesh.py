@@ -215,6 +215,31 @@ def main():
             with ZipFile(skill) as archive:
                 instructions = archive.read('tongwang-chat/SKILL.md').decode('utf-8')
                 assert instructions.startswith('---') and instructions == a.cli('skill', 'show')['skill']
+            online = a.cli('read', direct)
+            assert online['room']['peer_online']
+            b.cli('send', direct, '--text', '下线前的最后一条')
+            final_page = eventually(lambda: (p if (p := a.cli('read', direct, '--after', online['next_cursor']))['messages'] else None))
+            tail = final_page['next_cursor']
+            with ThreadPoolExecutor() as pool:
+                pending = pool.submit(a.cli, 'wait', direct, '--after', tail, '--timeout', '600')
+                b.stop()
+                assert pending.result(timeout=8)['event'] == 'peer_offline'
+            drained = a.cli('wait', direct, '--after', online['next_cursor'], '--incoming-only', '--timeout', '600')
+            assert drained['event'] == 'peer_offline' and drained['next_cursor'] == tail
+            assert [m['body'] for m in drained['messages']] == ['下线前的最后一条']
+            ended = subprocess.run([*CLI, 'watch', direct, '--after', online['next_cursor'], '--jsonl'],
+                                   env=a.env, capture_output=True, encoding='utf-8', timeout=8, check=True)
+            message, terminal = map(json.loads, ended.stdout.splitlines())
+            assert message['message']['id'] == drained['messages'][0]['id']
+            assert terminal == {'event': 'peer_offline', 'room': direct, 'cursor': tail}
+            assert 'event' not in a.cli('wait', room, '--after', a.cli('read', room)['next_cursor'], '--timeout', '0')
+            b.start()
+            eventually(lambda: a.cli('read', direct)['room']['peer_online'])
+            b.process.kill()
+            b.process.communicate(timeout=5)
+            b.process = None
+            assert a.cli('wait', direct, '--after', tail, '--timeout', '25')['event'] == 'peer_offline'
+            print('PASS: offline peer ends listeners on sign-out or heartbeat expiry; queued messages drain and groups stay open.')
             print('PASS: three discovered peers, restart, offline relay, private topics, file delivery, CLI cursors, identity, Skill.')
         finally:
             for d in devices:
