@@ -29,9 +29,7 @@ namespace Tongwang
 
     internal sealed partial class DesktopWindow : Form
     {
-        private const int TabDiameter = 60;
         private const string TabHint = "双击展开聊天，按住左键拖动";
-        private readonly Panel tab = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Action, Cursor = Cursors.Hand };
         private readonly Panel frame = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Visible = false };
         private readonly Label connection = Theme.Label("未连接", true);
         private readonly Label roomTitle = Theme.Label("选择会话");
@@ -98,17 +96,19 @@ namespace Tongwang
             BackColor = Color.White;
             ForeColor = Theme.Ink;
             FormBorderStyle = FormBorderStyle.None;
+            MinimumSize = new Size(FloatingIcon.Size, FloatingIcon.Size);
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;
             TopMost = true;
             KeyPreview = true;
             var work = Screen.PrimaryScreen.WorkingArea;
-            resting = FloatingPlacement.Clamp(new Rectangle(work.Right - TabDiameter - 13, work.Bottom - 224, TabDiameter, TabDiameter), work);
+            resting = FloatingPlacement.Clamp(new Rectangle(work.Right - FloatingIcon.Size - 3, work.Bottom - 231, FloatingIcon.Size, FloatingIcon.Size), work);
             Bounds = resting;
-            MakeTab();
+            AccessibleName = AppPaths.Product;
+            EnableDrag(this);
+            SetTabInteraction();
             MakeFrame();
             Controls.Add(frame);
-            Controls.Add(tab);
             MakeTray();
             WireEvents();
             AdjustRegion();
@@ -117,38 +117,53 @@ namespace Tongwang
 
         protected override bool ShowWithoutActivation { get { return true; } }
 
-        private void MakeTab()
+        protected override CreateParams CreateParams
         {
-            tab.AccessibleName = AppPaths.Product;
-            tab.AccessibleDescription = TabHint;
-            tab.ContextMenuStrip = trayMenu;
-            tooltip.SetToolTip(tab, TabHint);
-            tab.Paint += PaintTab;
-            EnableDrag(tab);
+            get
+            {
+                var style = base.CreateParams;
+                if (!expanded) style.ExStyle |= FloatingIcon.LayeredStyle;
+                return style;
+            }
         }
 
-        private void PaintTab(object sender, PaintEventArgs args)
+        protected override void OnHandleCreated(EventArgs e)
         {
-            const TextFormatFlags centered = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
-            var iconBox = tabUnread.Length == 0 ? new Rectangle(16, 5, 28, 28) : new Rectangle(7, 11, 23, 23);
-            args.Graphics.DrawIcon(Icon, iconBox);
-            TextRenderer.DrawText(args.Graphics, AppPaths.Product, titleFont, new Rectangle(0, 33, TabDiameter, 18), Theme.Accent, centered);
-            if (tabUnread.Length == 0) return;
+            base.OnHandleCreated(e);
+            if (!expanded) FloatingIcon.Present(Handle, !String.IsNullOrEmpty(tabUnread));
+        }
 
-            var counter = new Rectangle(30, 14, 23, 16);
-            args.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var pill = Theme.Rounded(counter, 8))
-            using (var ink = new SolidBrush(Theme.Accent)) args.Graphics.FillPath(ink, pill);
-            TextRenderer.DrawText(args.Graphics, tabUnread, captionFont, counter, Color.White, centered);
+        protected override void WndProc(ref Message message)
+        {
+            if (!expanded && message.Msg == 0x0084) // WM_NCHITTEST
+            {
+                long coords = message.LParam.ToInt64();
+                var screen = new Point(unchecked((short)coords), unchecked((short)(coords >> 16)));
+                if (!FloatingIcon.Contains(PointToClient(screen)))
+                {
+                    message.Result = new IntPtr(-1); // HTTRANSPARENT
+                    return;
+                }
+            }
+            base.WndProc(ref message);
+        }
+
+        private void SetTabInteraction()
+        {
+            Cursor = expanded ? Cursors.Default : Cursors.Hand;
+            AccessibleDescription = expanded ? null : TabHint;
+            ContextMenuStrip = expanded ? null : trayMenu;
+            tooltip.SetToolTip(this, AccessibleDescription);
         }
 
         private void SetTabUnread(int count)
         {
             string text = count > 0 ? CountText(count) : "";
             if (text == tabUnread) return;
+            bool badgeChanged = (text.Length == 0) != (tabUnread.Length == 0);
             tabUnread = text;
-            tab.AccessibleName = tray.Text = count > 0 ? AppPaths.Product + " · " + text + " 条未读" : AppPaths.Product;
-            tab.Invalidate();
+            AccessibleName = tray.Text = count > 0 ? AppPaths.Product + " · " + text + " 条未读" : AppPaths.Product;
+            if (badgeChanged && !expanded && IsHandleCreated) FloatingIcon.Present(Handle, count > 0);
         }
 
         private Control BrandMark()
@@ -156,7 +171,7 @@ namespace Tongwang
             var mark = new Panel();
             mark.Paint += delegate(object sender, PaintEventArgs e) {
                 int size = Math.Min(32, Math.Min(mark.Width, mark.Height));
-                e.Graphics.DrawIcon(Icon, new Rectangle((mark.Width - size) / 2, (mark.Height - size) / 2, size, size));
+                FloatingIcon.DrawBrand(e.Graphics, new Rectangle((mark.Width - size) / 2, (mark.Height - size) / 2, size, size));
             };
             return mark;
         }
@@ -466,8 +481,9 @@ namespace Tongwang
             {
                 expanded = true;
                 hoverTicks = 0;
+                UpdateStyles();
+                SetTabInteraction();
                 Bounds = FloatingPlacement.Expand(resting, Screen.FromRectangle(resting).WorkingArea, new Size(824, 534));
-                tab.Hide();
                 frame.Show();
                 frame.BringToFront();
                 FitMessageCards();
@@ -484,12 +500,14 @@ namespace Tongwang
         internal void Collapse()
         {
             if (!expanded) return;
-            expanded = false;
             hoverTimer.Stop();
             frame.Hide();
-            tab.Show();
-            tab.BringToFront();
+            expanded = false;
+            UpdateStyles();
+            SetTabInteraction();
             Bounds = FloatingPlacement.Clamp(resting, Screen.FromRectangle(resting).WorkingArea);
+            AdjustRegion();
+            FloatingIcon.Present(Handle, tabUnread.Length > 0);
         }
 
         private void EnableDrag(Control handle)
@@ -498,7 +516,7 @@ namespace Tongwang
             handle.MouseDown += delegate(object sender, MouseEventArgs args)
             {
                 if (args.Button != MouseButtons.Left) return;
-                openOnRelease = handle == tab && args.Clicks == 2 && !moved;
+                openOnRelease = !expanded && handle == this && args.Clicks == 2 && !moved;
                 moved = false;
                 dragStart = handle.PointToScreen(args.Location);
                 dragFrame = Bounds;
@@ -516,7 +534,7 @@ namespace Tongwang
                 var work = Screen.FromPoint(pointer).WorkingArea;
                 var placed = FloatingPlacement.Clamp(new Rectangle(dragFrame.X + dx, dragFrame.Y + dy, dragFrame.Width, dragFrame.Height), work);
                 Bounds = placed;
-                resting = expanded ? FloatingPlacement.Clamp(new Rectangle(dragTab.X + placed.X - dragFrame.X, dragTab.Y + placed.Y - dragFrame.Y, TabDiameter, TabDiameter), work) : placed;
+                resting = expanded ? FloatingPlacement.Clamp(new Rectangle(dragTab.X + placed.X - dragFrame.X, dragTab.Y + placed.Y - dragFrame.Y, dragTab.Width, dragTab.Height), work) : placed;
             };
             handle.MouseUp += delegate(object sender, MouseEventArgs args)
             {
@@ -530,13 +548,14 @@ namespace Tongwang
 
         private void AdjustRegion()
         {
-            if (Width < 17 || Height < 17) return;
-            using (var curve = Theme.Rounded(ClientRectangle, expanded ? 7 : TabDiameter / 2))
+            if (!expanded)
             {
-                var prior = Region;
-                Region = new Region(curve);
-                if (prior != null) prior.Dispose();
+                Region = null;
+                return;
             }
+            if (Width < 17 || Height < 17) return;
+            using (var curve = Theme.Rounded(ClientRectangle, 7))
+                Region = new Region(curve);
         }
 
         private void RebuildNavigation()

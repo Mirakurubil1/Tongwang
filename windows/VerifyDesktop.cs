@@ -120,9 +120,10 @@ namespace Tongwang
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             VerifyOnlineFinder();
+            VerifyFloatingPixels();
             using (var window = new DesktopWindow())
             {
-                window.CreateControl();
+                window.Show();
                 var initial = window.Bounds;
                 window.Location = Cursor.Position - new Size(initial.Width / 2, initial.Height / 2);
                 var tick = typeof(DesktopWindow).GetMethod("HoverTick", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -132,34 +133,61 @@ namespace Tongwang
 
                 int center = initial.Width / 2;
                 Check(window.TopMost && initial.Width == initial.Height && initial.Width <= 80, "Float should start round and compact");
-                Check(!window.Region.IsVisible(4, 4) && window.Region.IsVisible(center, 2) && window.Region.IsVisible(2, center), "The compact hit area is not circular");
-                var tab = window.Controls.OfType<Panel>().Single(p => p.BackColor == Theme.Action);
-                Mouse(tab, LeftDown, center, center);
-                Mouse(tab, LeftUp, center, center);
+                Check(window.Region == null, "A binary window region clips the smooth rim and exterior shadow");
+                int hitCenter = HitTest(window, center, center), hitShadow = HitTest(window, center, initial.Height - 6);
+                Check(hitCenter == 1 && hitShadow == -1 && HitTest(window, 19, 15) == 1 && HitTest(window, center, 15) == -1,
+                    "The cat face and ears should accept clicks, while the shadow and gap between the ears should not");
+                Mouse(window, LeftDown, center, center);
+                Mouse(window, LeftUp, center, center);
                 Check(window.Bounds == initial, "A single click opened or moved the chat");
-                Mouse(tab, LeftDoubleClick, center, center);
-                Mouse(tab, LeftUp, center, center);
+                Mouse(window, LeftDoubleClick, center, center);
+                Mouse(window, LeftUp, center, center);
                 Check(window.Width > 500 && window.Height > 300, "Double-click did not open the chat");
                 window.Collapse();
                 Check(window.Bounds == initial, "Float did not return to its original bounds");
 
-                Mouse(tab, LeftDown, center, center);
-                Mouse(tab, MouseMove, center - 30, center);
-                Mouse(tab, LeftUp, center, center);
+                Mouse(window, LeftDown, center, center);
+                Mouse(window, MouseMove, center - 30, center);
+                Mouse(window, LeftUp, center, center);
                 var dropped = initial;
                 dropped.Offset(-30, 0);
                 Check(window.Bounds == dropped, "Dragging should move the compact float and leave it closed");
 
-                Mouse(tab, LeftDown, center, center);
-                Mouse(tab, LeftUp, center, center);
-                Mouse(tab, LeftDoubleClick, center, center);
-                Mouse(tab, MouseMove, center - 20, center);
-                Mouse(tab, LeftUp, center, center);
+                Mouse(window, LeftDown, center, center);
+                Mouse(window, LeftUp, center, center);
+                Mouse(window, LeftDoubleClick, center, center);
+                Mouse(window, MouseMove, center - 20, center);
+                Mouse(window, LeftUp, center, center);
                 dropped.Offset(-20, 0);
                 Check(window.Bounds == dropped, "Dragging the second press of a double-click should only move the float");
                 window.Close();
             }
-            Console.WriteLine("PASS: circular float hit area, hover, single-click, double-click, drag and collapse.");
+            Console.WriteLine("PASS: cat silhouette hit area, hover, single-click, double-click, drag and collapse.");
+        }
+
+        private static void VerifyFloatingPixels()
+        {
+            using (var icon = FloatingIcon.Render(false))
+            using (var unread = FloatingIcon.Render(true))
+            {
+                int center = icon.Width / 2;
+                Check(icon.GetPixel(0, 0).A == 0 && icon.GetPixel(center, icon.Height - 1).A == 0, "Shadow clipped at the window boundary");
+                int near = icon.GetPixel(center, 65).A, far = icon.GetPixel(center, 71).A;
+                Check(near > far && far > 0 && near < 128, "Missing translucent shadow below the face");
+                var rim = from x in Enumerable.Range(12, 28) from y in Enumerable.Range(7, 18)
+                          let alpha = icon.GetPixel(x, y).A where alpha > 128 && alpha < 240 select alpha;
+                Check(rim.Distinct().Count() >= 6, "The curved edge lost its antialiasing");
+                var dot = unread.GetPixel(59, 21);
+                Check(dot.R > dot.B && dot != icon.GetPixel(59, 21) && unread.GetPixel(center, center) == icon.GetPixel(center, center),
+                    "Unread indicator should be a separate dot over the same brand");
+            }
+            Console.WriteLine("PASS: smooth alpha rim, fading exterior shadow and unread dot.");
+        }
+
+        private static int HitTest(Form window, int x, int y)
+        {
+            var point = window.PointToScreen(new Point(x, y));
+            return SendMessage(window.Handle, 0x0084, IntPtr.Zero, new IntPtr((point.Y << 16) | (point.X & 0xffff))).ToInt32();
         }
 
         private static void VerifyOnlineFinder()

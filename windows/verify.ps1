@@ -56,8 +56,17 @@ finally {
 Write-Output 'PASS: EXE resource installation, shortcut creation, reinstall/rollback without data loss, and packaged server startup and shutdown.'
 
 $clientVerifier = Join-Path $sample 'VerifyDesktop.exe'
-$clientSources = @('Shared.cs','DesktopLauncher.cs','DesktopApi.cs','DesktopDialogs.cs','DesktopWindow.cs','DesktopSession.cs','LocalNode.cs','CliRegistration.cs','VerifyDesktop.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
-& $csc /nologo /platform:x64 /codepage:65001 /main:Tongwang.DesktopCheck /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Net.Http.dll /reference:System.Security.dll /reference:System.Web.Extensions.dll ("/out:" + $clientVerifier) @clientSources
+$clientSources = @('Shared.cs','DesktopLauncher.cs','DesktopApi.cs','DesktopDialogs.cs','DesktopWindow.cs','FloatingIcon.cs','DesktopSession.cs','LocalNode.cs','CliRegistration.cs','VerifyDesktop.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$brand = '/resource:' + (Join-Path $PSScriptRoot 'tongwang.png') + ',Tongwang.Brand.png'
+$desktopAssembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $program 'Tongwang.exe')))
+$floatingPath = Join-Path $sample 'floating.png'
+$sourceIcon = $desktopAssembly.GetManifestResourceStream('Tongwang.Floating.png')
+try {
+    $targetIcon = [IO.File]::Create($floatingPath)
+    try { $sourceIcon.CopyTo($targetIcon) } finally { $targetIcon.Dispose() }
+} finally { $sourceIcon.Dispose() }
+$floating = '/resource:' + $floatingPath + ',Tongwang.Floating.png'
+& $csc /nologo /platform:x64 /codepage:65001 /main:Tongwang.DesktopCheck /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Net.Http.dll /reference:System.Security.dll /reference:System.Web.Extensions.dll ("/out:" + $clientVerifier) $brand $floating @clientSources
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile desktop verification' }
 & $clientVerifier $python (Join-Path $sample 'http_fixture.py') $sample
 if ($LASTEXITCODE -ne 0) { throw 'Desktop client verification failed' }

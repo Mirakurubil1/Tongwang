@@ -55,7 +55,6 @@ internal static class VerifyPortable
             Exception failure = null;
             var watch = Stopwatch.StartNew();
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-            window.Opacity = 0;
             timer.Tick += delegate
             {
                 try
@@ -91,6 +90,8 @@ internal static class VerifyPortable
                     }
                     if (step == 3 && (bool)type.GetField("roomLoaded",flags).GetValue(window))
                     {
+                        var compact = window.Bounds;
+                        Check(compact.Width == compact.Height && compact.Width <= 80, "Windows resized the visible circular float to " + compact.Size);
                         type.GetMethod("Expand",flags).Invoke(window,new object[]{false});
                         var find = (Button)type.GetField("findButton",flags).GetValue(window);
                         var start = (Button)type.GetField("startButton",flags).GetValue(window);
@@ -107,6 +108,8 @@ internal static class VerifyPortable
                         string exported = Path.Combine(fixture, "downloaded Skill.zip");
                         Cli(root,data,"skill export --out \"" + exported + "\" --json");
                         Check(File.ReadAllBytes(exported).SequenceEqual(File.ReadAllBytes(Path.Combine(root,"tongwang-skill.zip"))), "Skill packages differ");
+                        type.GetMethod("Collapse",flags).Invoke(window, null);
+                        Check(window.Bounds == compact, "The visible float lost its circular size or position after closing chat");
                         step++;
                         timer.Stop();
                         window.Close();

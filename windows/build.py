@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageFilter
 
 
 HERE = Path(__file__).resolve().parent
@@ -32,16 +32,17 @@ def compile_executable(output, sources, icon, *options, console=False):
     subprocess.run(command, check=True)
 
 
-def make_icon(path):
-    image = Image.new("RGBA", (256, 256))
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((12, 12, 244, 244), radius=56, fill="#e3dcff")
-    draw.rounded_rectangle((63, 70, 193, 165), radius=26, outline="#4d3b82", width=10)
-    draw.rectangle((83, 155, 112, 172), fill="#e3dcff")
-    draw.line([(89, 156), (89, 185), (117, 161)], fill="#4d3b82", width=10, joint="curve")
-    for x in (99, 128, 157):
-        draw.ellipse((x - 5, 112, x + 5, 122), fill="#4d3b82")
-    image.save(path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+def make_icons(path, floating_path):
+    with Image.open(HERE / "tongwang.png") as image:
+        image.save(path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+        face = image.convert("RGBA").resize((60, 60), Image.Resampling.LANCZOS)
+    mask = Image.new("L", (80, 80))
+    mask.paste(face.getchannel("A"), (10, 12))
+    shadow = mask.filter(ImageFilter.GaussianBlur(3.3)).point(lambda alpha: round(alpha * .38))
+    floating = Image.new("RGBA", mask.size, (24, 16, 36))
+    floating.putalpha(shadow)
+    floating.alpha_composite(face, (10, 7))
+    floating.save(floating_path)
 
 
 def bundle_runtime(target):
@@ -85,7 +86,8 @@ def main():
         raise SystemExit("Build with 64-bit CPython on Windows.")
     import tempfile
 
-    desktop = ("Shared.cs", "DesktopLauncher.cs", "DesktopApi.cs", "DesktopDialogs.cs", "DesktopWindow.cs", "DesktopSession.cs", "LocalNode.cs", "CliRegistration.cs")
+    desktop = ("Shared.cs", "DesktopLauncher.cs", "DesktopApi.cs", "DesktopDialogs.cs", "DesktopWindow.cs", "FloatingIcon.cs", "DesktopSession.cs", "LocalNode.cs", "CliRegistration.cs")
+    brand = "/resource:" + str(HERE / "tongwang.png") + ",Tongwang.Brand.png"
     output = PORTABLE_OUTPUT if args.portable else OUTPUT
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="tongwang-build-", dir=WORK) as scratch:
@@ -93,7 +95,9 @@ def main():
         app = scratch / "app"
         app.mkdir()
         icon = scratch / "tongwang.ico"
-        make_icon(icon)
+        floating_path = scratch / "floating.png"
+        make_icons(icon, floating_path)
+        floating = "/resource:" + str(floating_path) + ",Tongwang.Floating.png"
         bundle_runtime(app / "runtime")
         for module in (WORK / "tongwang").glob("*.py"):
             shutil.copyfile(module, app / module.name)
@@ -106,7 +110,7 @@ def main():
         compile_executable(app / "bin" / "tongwang.exe", ("CommandLine.cs",), icon, console=True)
 
         if not args.portable:
-            compile_executable(app / "Tongwang.exe", desktop, icon)
+            compile_executable(app / "Tongwang.exe", desktop, icon, brand, floating)
             compile_executable(app / "Uninstall.exe", ("Shared.cs", "Installer.cs", "CliRegistration.cs"), icon, "/define:UNINSTALLER")
             shutil.copyfile(HERE / "README.md", app / "README.md")
             (app / ".tongwang-install").write_text("Tongwang 2.0.0\n", encoding="ascii")
@@ -120,7 +124,7 @@ def main():
             assert archive.testzip() is None
         executable = scratch / output.name
         if args.portable:
-            compile_executable(executable, desktop + ("PortablePayload.cs",), icon, "/define:PORTABLE",
+            compile_executable(executable, desktop + ("PortablePayload.cs",), icon, brand, floating, "/define:PORTABLE",
                                "/resource:" + str(payload) + ",Tongwang.portable")
         else:
             compile_executable(executable, ("Shared.cs", "Installer.cs", "CliRegistration.cs"), icon, "/resource:" + str(payload) + ",Tongwang.payload")
