@@ -133,12 +133,25 @@ form label, .field-label { display: block; margin: 0 0 8px; font-weight: 650; fo
 .message { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 16px; }
 .message.own { flex-direction: row-reverse; }
 .message .avatar { width: 31px; height: 31px; border-radius: 9px; font-size: 12px; }
-.message-content { display: grid; justify-items: start; min-width: 0; max-width: min(80%, 560px); }
+.message-content { display: grid; justify-items: start; min-width: 0; max-width: min(88%, 72ch); }
 .message.own .message-content { justify-items: end; }
 .message-byline { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; margin: 0 1px 5px; color: var(--muted); font-size: 10px; }
 .message-byline strong { font-size: 11px; font-weight: 650; }
 .bubble { min-width: 0; padding: 8px 11px; border: 1px solid #e6e4ee; border-radius: 3px 11px 11px; color: #282637; background: #fff; font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .own .bubble { border-color: #e0daf1; border-radius: 11px 3px 11px 11px; background: #ede8fb; }
+.bubble { max-width: 100%; }
+.bubble > * { margin: 0; }
+.bubble > * + * { margin-top: .65em; }
+.bubble :is(h1,h2,h3,h4,h5,h6) { line-height: 1.4; font-size: 1.08em; }
+.bubble h1 { font-size: 1.4em; }
+.bubble h2 { font-size: 1.22em; }
+.bubble :is(ol,ul) { padding-inline-start: 2em; }
+.bubble li + li { margin-top: .28em; }
+.bubble li::marker { color: var(--accent); font-weight: 600; }
+.bubble blockquote { padding-inline-start: .8em; border-inline-start: 3px solid #b4a7d0; color: var(--muted); }
+.bubble code { padding: .08em .28em; border-radius: 3px; color: #503d76; background: #f0edf7; font: .95em/1.55 Consolas, monospace; }
+.bubble pre { padding: .65em .8em; border-radius: 6px; background: #f4f2f8; white-space: pre-wrap; tab-size: 4; }
+.bubble pre code { padding: 0; color: inherit; background: transparent; }
 .file-link { display: flex; gap: 9px; align-items: center; min-width: 0; max-width: 100%; padding: 8px 10px; border: 1px solid #e1ddea; border-radius: 10px; color: var(--accent); background: #fff; text-decoration: none; }
 .file-link:hover { background: #f0f6f1; }
 .file-symbol { display: grid; flex-shrink: 0; place-items: center; width: 29px; height: 29px; border-radius: 7px; background: #eee9fa; font-size: 18px; }

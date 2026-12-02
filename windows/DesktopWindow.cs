@@ -52,6 +52,7 @@ namespace Tongwang
         private readonly TextBox aiReference = new TextBox { ReadOnly = true, BorderStyle = BorderStyle.None };
         private bool aiExpanded;
         private readonly Button pinButton = Theme.Button("固定");
+        private readonly Button maximizeButton = Theme.Button("最大化");
         private readonly Button older = Theme.Button("查看更早的消息");
         private readonly Button sendButton = Theme.Button("发送", true);
         private readonly Button attachButton = Theme.Button("文件");
@@ -68,6 +69,9 @@ namespace Tongwang
         private readonly ContextMenuStrip trayMenu = new ContextMenuStrip();
         private readonly ToolStripMenuItem trayPin = new ToolStripMenuItem("固定聊天窗");
         private Rectangle resting;
+        private Size expandedSize = new Size(824, 534);
+        private bool reopenMaximized;
+        private bool sizingWindow;
         private Point? dragStart;
         private Rectangle dragFrame;
         private Rectangle dragTab;
@@ -111,7 +115,6 @@ namespace Tongwang
             Controls.Add(frame);
             MakeTray();
             WireEvents();
-            AdjustRegion();
             UpdateControls();
         }
 
@@ -123,6 +126,7 @@ namespace Tongwang
             {
                 var style = base.CreateParams;
                 if (!expanded) style.ExStyle |= FloatingIcon.LayeredStyle;
+                else style.Style |= 0x00040000; // WS_THICKFRAME gives the expanded window native resize borders.
                 return style;
             }
         }
@@ -181,12 +185,12 @@ namespace Tongwang
             var mark = BrandMark();
             var brand = Theme.Label("同网");
             brand.Font = new Font(Font.FontFamily, 14f, FontStyle.Bold);
-            var header = new TableLayoutPanel { Dock = DockStyle.Top, Height = 54, ColumnCount = 6, RowCount = 1, BackColor = Color.White, Padding = new Padding(12, 0, 10, 0) };
+            var header = new TableLayoutPanel { Dock = DockStyle.Top, Height = 54, ColumnCount = 7, RowCount = 1, BackColor = Color.White, Padding = new Padding(12, 0, 10, 0) };
             header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 38));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach (var width in new[] { 80, 76, 60 }) header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
+            foreach (var width in new[] { 64, 76, 64, 60 }) header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
             header.Controls.Add(mark, 0, 0);
             header.Controls.Add(brand, 1, 0);
             header.Controls.Add(connection, 2, 0);
@@ -200,13 +204,17 @@ namespace Tongwang
             header.Controls.Add(findButton, 3, 0);
             header.Controls.Add(pinButton, 4, 0);
             var fold = Theme.Button("收起");
-            header.Controls.Add(fold, 5, 0);
+            header.Controls.Add(maximizeButton, 5, 0);
+            header.Controls.Add(fold, 6, 0);
             foreach (Control item in header.Controls) item.Dock = DockStyle.Fill;
-            foreach (var item in new[] { findButton, pinButton, fold }) item.Margin = new Padding(3, 11, 3, 11);
+            foreach (var item in new[] { findButton, pinButton, maximizeButton, fold }) item.Margin = new Padding(3, 11, 3, 11);
             findButton.ForeColor = Theme.Accent;
-            EnableDrag(mark);
-            EnableDrag(brand);
-            EnableDrag(connection);
+            foreach (Control handle in new Control[] { header, mark, brand, connection })
+            {
+                EnableDrag(handle);
+                handle.DoubleClick += delegate { ToggleMaximize(); };
+            }
+            maximizeButton.Click += delegate { ToggleMaximize(); };
             fold.Click += delegate { SetPinned(false); Collapse(); };
 
             var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, 1, 0, 0), BackColor = Theme.Line };
@@ -215,6 +223,9 @@ namespace Tongwang
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             body.Controls.Add(MakeSidebar(), 0, 0);
             body.Controls.Add(MakeConversation(), 1, 0);
+            body.SizeChanged += delegate {
+                body.ColumnStyles[0].Width = body.Width < 740 ? 166 : 214;
+            };
             frame.Controls.Add(body);
             frame.Controls.Add(header);
         }
@@ -413,7 +424,9 @@ namespace Tongwang
                 pollTimer.Start();
                 await ConnectLocalAsync(false);
             };
-            SizeChanged += delegate { AdjustRegion(); };
+            ResizeBegin += delegate { sizingWindow = true; };
+            ResizeEnd += delegate { sizingWindow = false; hoverTicks = 0; };
+            SizeChanged += delegate { maximizeButton.Text = WindowState == FormWindowState.Maximized ? "还原" : "最大化"; };
             connectButton.Click += async delegate { await ConnectLocalAsync(true); };
             copyRoom.Click += delegate { if (SelectedRoom != null) CopyText(SelectedRoom.ai_ref, "会话识别信息已复制，可粘贴给 AI。"); };
             aiToggle.Click += delegate { ShowAiDetails(!aiExpanded); };
@@ -463,7 +476,7 @@ namespace Tongwang
 
         private void HoverTick()
         {
-            if (!expanded || dragStart.HasValue || modalDepth > 0 || trayMenu.Visible || roomMenu.Visible) return;
+            if (!expanded || sizingWindow || dragStart.HasValue || modalDepth > 0 || trayMenu.Visible || roomMenu.Visible) return;
             if (Bounds.Contains(Cursor.Position) || pinned || DateTime.UtcNow < keepOpenUntil || (draft.Focused && ContainsFocus)) hoverTicks = 0;
             else if (++hoverTicks >= 9) Collapse();
         }
@@ -481,11 +494,14 @@ namespace Tongwang
             {
                 expanded = true;
                 hoverTicks = 0;
+                var work = Screen.FromRectangle(resting).WorkingArea;
+                MinimumSize = new Size(Math.Min(640, work.Width), Math.Min(420, work.Height));
                 UpdateStyles();
                 SetTabInteraction();
-                Bounds = FloatingPlacement.Expand(resting, Screen.FromRectangle(resting).WorkingArea, new Size(824, 534));
+                Bounds = FloatingPlacement.Expand(resting, work, expandedSize);
                 frame.Show();
                 frame.BringToFront();
+                if (reopenMaximized) ToggleMaximize();
                 FitMessageCards();
                 hoverTimer.Start();
             }
@@ -502,11 +518,14 @@ namespace Tongwang
             if (!expanded) return;
             hoverTimer.Stop();
             frame.Hide();
+            reopenMaximized = WindowState == FormWindowState.Maximized;
+            if (reopenMaximized) WindowState = FormWindowState.Normal;
+            expandedSize = Size;
             expanded = false;
+            MinimumSize = new Size(FloatingIcon.Size, FloatingIcon.Size);
             UpdateStyles();
             SetTabInteraction();
             Bounds = FloatingPlacement.Clamp(resting, Screen.FromRectangle(resting).WorkingArea);
-            AdjustRegion();
             FloatingIcon.Present(Handle, tabUnread.Length > 0);
         }
 
@@ -515,7 +534,7 @@ namespace Tongwang
             bool openOnRelease = false;
             handle.MouseDown += delegate(object sender, MouseEventArgs args)
             {
-                if (args.Button != MouseButtons.Left) return;
+                if (args.Button != MouseButtons.Left || WindowState == FormWindowState.Maximized) return;
                 openOnRelease = !expanded && handle == this && args.Clicks == 2 && !moved;
                 moved = false;
                 dragStart = handle.PointToScreen(args.Location);
@@ -546,16 +565,18 @@ namespace Tongwang
             handle.MouseCaptureChanged += delegate { if (!handle.Capture) dragStart = null; };
         }
 
-        private void AdjustRegion()
+        private void ToggleMaximize()
         {
-            if (!expanded)
+            if (WindowState == FormWindowState.Maximized)
             {
-                Region = null;
+                WindowState = FormWindowState.Normal;
                 return;
             }
-            if (Width < 17 || Height < 17) return;
-            using (var curve = Theme.Rounded(ClientRectangle, 7))
-                Region = new Region(curve);
+            var screen = Screen.FromControl(this);
+            var work = screen.WorkingArea;
+            work.Offset(-screen.Bounds.X, -screen.Bounds.Y);
+            MaximizedBounds = work;
+            WindowState = FormWindowState.Maximized;
         }
 
         private void RebuildNavigation()
@@ -801,8 +822,9 @@ namespace Tongwang
     internal sealed class MessageCard : Panel
     {
         private readonly Label sender;
-        private readonly Label senderAvatar;
+        private readonly Control senderAvatar;
         private readonly Control bubble;
+        private readonly MarkdownBody body;
         private readonly bool own;
         private readonly ContextMenuStrip context;
         internal event EventHandler FileClicked;
@@ -816,9 +838,8 @@ namespace Tongwang
             sender.Font = detailFont;
             if (!own)
             {
-                senderAvatar = new BubbleLabel { Text = String.IsNullOrEmpty(message.sender) ? "·" : System.Globalization.StringInfo.GetNextTextElement(message.sender),
-                    Font = bodyFont, ForeColor = Theme.Accent, BackColor = Theme.Action, CornerRadius = 15,
-                    TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false };
+                senderAvatar = new BubbleSurface { Text = String.IsNullOrEmpty(message.sender) ? "·" : System.Globalization.StringInfo.GetNextTextElement(message.sender),
+                    Font = bodyFont, ForeColor = Theme.Accent, BackColor = Theme.Action, CornerRadius = 15 };
                 Controls.Add(senderAvatar);
             }
             if (message.file_name != null)
@@ -831,13 +852,13 @@ namespace Tongwang
             }
             else
             {
-                var messageBody = new BubbleLabel { Text = message.body ?? "", Font = bodyFont,
-                    ForeColor = Theme.Ink, BackColor = own ? Theme.Action : Color.White,
-                    TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, Padding = new Padding(9, 5, 9, 5) };
-                bubble = messageBody;
+                bubble = new BubbleSurface { BackColor = own ? Theme.Action : Color.White };
+                body = new MarkdownBody(message.body ?? "", bodyFont, bubble.BackColor);
+                bubble.Controls.Add(body);
                 context = new ContextMenuStrip();
                 context.Items.Add("复制消息", null, delegate { if (CopyClicked != null) CopyClicked(this, EventArgs.Empty); });
                 bubble.ContextMenuStrip = context;
+                body.ContextMenuStrip = context;
             }
             Controls.Add(sender);
             Controls.Add(bubble);
@@ -845,13 +866,21 @@ namespace Tongwang
 
         internal void Fit(int width)
         {
-            bool file = bubble is Button;
             int left = own ? 2 : 38;
-            int max = Math.Min(width - left, Math.Min(500, Math.Max(80, width * 4 / 5)));
-            var measured = TextRenderer.MeasureText(bubble.Text, bubble.Font, new Size(Math.Max(60, max - 20), 20000),
-                TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl);
-            int bubbleWidth = Math.Min(max, Math.Max(file ? 170 : 54, measured.Width + 21));
-            int bubbleHeight = file ? 37 : Math.Max(30, measured.Height + 14);
+            int max = Math.Min(width - left - 2, Math.Min(780, width * 9 / 10));
+            int bubbleWidth, bubbleHeight;
+            if (body != null)
+            {
+                Size text = body.Fit(max - 24);
+                body.SetBounds(12, 8, text.Width, text.Height);
+                bubbleWidth = text.Width + 24;
+                bubbleHeight = text.Height + 16;
+            }
+            else
+            {
+                bubbleWidth = Math.Min(max, Math.Max(170, TextRenderer.MeasureText(bubble.Text, bubble.Font).Width + 21));
+                bubbleHeight = 37;
+            }
             int x = own ? width - bubbleWidth - 2 : left;
             Size = new Size(width, bubbleHeight + 23);
             if (senderAvatar != null) senderAvatar.SetBounds(2, 6, 29, 29);
@@ -861,9 +890,11 @@ namespace Tongwang
             bubble.SetBounds(x, 22, bubbleWidth, bubbleHeight);
         }
 
-        private sealed class BubbleLabel : Label
+        private sealed class BubbleSurface : Panel
         {
             internal int CornerRadius = 8;
+
+            internal BubbleSurface() { DoubleBuffered = ResizeRedraw = true; }
 
             protected override void OnPaintBackground(PaintEventArgs e)
             {
@@ -872,6 +903,9 @@ namespace Tongwang
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 using (var shape = Theme.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), CornerRadius))
                 using (var brush = new SolidBrush(BackColor)) e.Graphics.FillPath(brush, shape);
+                if (Text.Length > 0)
+                    TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
         }
 

@@ -86,7 +86,7 @@ def main():
         raise SystemExit("Build with 64-bit CPython on Windows.")
     import tempfile
 
-    desktop = ("Shared.cs", "DesktopLauncher.cs", "DesktopApi.cs", "DesktopDialogs.cs", "DesktopWindow.cs", "FloatingIcon.cs", "DesktopSession.cs", "LocalNode.cs", "CliRegistration.cs")
+    desktop = ("Shared.cs", "DesktopLauncher.cs", "DesktopApi.cs", "DesktopDialogs.cs", "DesktopWindow.cs", "MarkdownBody.cs", "FloatingIcon.cs", "DesktopSession.cs", "LocalNode.cs", "CliRegistration.cs")
     brand = "/resource:" + str(HERE / "tongwang.png") + ",Tongwang.Brand.png"
     output = PORTABLE_OUTPUT if args.portable else OUTPUT
     output.parent.mkdir(parents=True, exist_ok=True)

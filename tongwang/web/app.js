@@ -273,7 +273,7 @@ function messageNode(message) {
     link.append(symbol, info);
     content.append(link);
   } else {
-    content.append(element("div", "bubble", message.body));
+    content.append(messageBubble(message.body));
   }
   row.append(avatar(message.sender, message.sender_id), content);
   return row;

@@ -121,6 +121,7 @@ namespace Tongwang
             Application.SetCompatibleTextRenderingDefault(false);
             VerifyOnlineFinder();
             VerifyFloatingPixels();
+            VerifyMarkdown();
             using (var window = new DesktopWindow())
             {
                 window.Show();
@@ -143,6 +144,23 @@ namespace Tongwang
                 Mouse(window, LeftDoubleClick, center, center);
                 Mouse(window, LeftUp, center, center);
                 Check(window.Width > 500 && window.Height > 300, "Double-click did not open the chat");
+                var corner = window.PointToClient(new Point(window.Right - 2, window.Bottom - 2));
+                Check(HitTest(window, corner.X, corner.Y) == 17, "Expanded bottom-right border cannot resize");
+                window.Size = new Size(720, 470);
+                var resized = window.Size;
+                window.Collapse();
+                window.Expand(false);
+                Check(window.Size == resized, "Expanded size lost on reopening");
+                var maximize = (Button)typeof(DesktopWindow).GetField("maximizeButton", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(window);
+                maximize.PerformClick();
+                Check(window.WindowState == FormWindowState.Maximized, "Maximize action failed");
+                Check(Screen.FromControl(window).WorkingArea == window.Bounds, "Maximized chat must fit the monitor's work area");
+                window.Collapse();
+                Check(window.Bounds == initial, "Collapsing a maximized window changed the float");
+                window.Expand(false);
+                Check(window.WindowState == FormWindowState.Maximized, "Reopening lost the maximized state");
+                maximize.PerformClick();
+                Check(window.WindowState == FormWindowState.Normal && window.Size == resized, "Restore lost the user's size");
                 window.Collapse();
                 Check(window.Bounds == initial, "Float did not return to its original bounds");
 
@@ -163,6 +181,33 @@ namespace Tongwang
                 window.Close();
             }
             Console.WriteLine("PASS: cat silhouette hit area, hover, single-click, double-click, drag and collapse.");
+        }
+
+        private static void VerifyMarkdown()
+        {
+            const string source = "## 联调参数\n\n1. **创建时间**按 `created_at` 查询。" +
+                "出组记录包含起止当天，所有接口使用相同的日期筛选。\n2. 参数 pending_disease_id\n\n" +
+                "> 请核对环境。\n\n```text\n  {\\b 原样} **code**\n```";
+            using (var host = new Form())
+            using (var card = new MessageCard(new ChatMessage { body = source, sender = "测试" }, false, host.Font, host.Font))
+            {
+                host.Controls.Add(card);
+                host.CreateControl();
+                card.Fit(650);
+                var text = card.Controls.OfType<Panel>().SelectMany(panel => panel.Controls.OfType<RichTextBox>()).SingleOrDefault();
+                Check(text != null, "Formatted message rendered as a plain label");
+                Check(text.Text.Contains("pending_disease_id") && text.Text.Contains("  {\\b 原样} **code**") && !text.Text.Contains("##"), "Literal text or Markdown block parsing lost");
+                text.Select(text.Text.IndexOf("创建时间"), 4);
+                Check(text.SelectionFont.Bold && text.SelectionHangingIndent > 0, "List emphasis or hanging indent lost");
+                text.Select(text.Text.IndexOf("created_at"), 5);
+                Check(text.SelectionFont.Name == "Consolas", "Inline code font lost");
+                int wide = card.Height;
+                card.Fit(240);
+                Check(card.Height > wide && text.GetPositionFromCharIndex(text.TextLength - 1).Y < text.ClientSize.Height, "Narrow chat cropped the formatted message");
+                card.Fit(650);
+                Check(card.Height == wide, "Reflow did not restore the original layout");
+            }
+            Console.WriteLine("PASS: Markdown heading, list, emphasis, code, literal escapes and width reflow.");
         }
 
         private static void VerifyFloatingPixels()

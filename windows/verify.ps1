@@ -56,7 +56,7 @@ finally {
 Write-Output 'PASS: EXE resource installation, shortcut creation, reinstall/rollback without data loss, and packaged server startup and shutdown.'
 
 $clientVerifier = Join-Path $sample 'VerifyDesktop.exe'
-$clientSources = @('Shared.cs','DesktopLauncher.cs','DesktopApi.cs','DesktopDialogs.cs','DesktopWindow.cs','FloatingIcon.cs','DesktopSession.cs','LocalNode.cs','CliRegistration.cs','VerifyDesktop.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$clientSources = @('Shared.cs','DesktopLauncher.cs','DesktopApi.cs','DesktopDialogs.cs','DesktopWindow.cs','MarkdownBody.cs','FloatingIcon.cs','DesktopSession.cs','LocalNode.cs','CliRegistration.cs','VerifyDesktop.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $brand = '/resource:' + (Join-Path $PSScriptRoot 'tongwang.png') + ',Tongwang.Brand.png'
 $desktopAssembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $program 'Tongwang.exe')))
 $floatingPath = Join-Path $sample 'floating.png'
