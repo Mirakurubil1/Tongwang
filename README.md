@@ -16,13 +16,15 @@
 tongwang people search "小李" --json
 tongwang rooms list --json
 tongwang read $room --limit 20 --json
-tongwang watch $room --after $cursor --jsonl
+tongwang watch $room --after $cursor --incoming-only --jsonl
 tongwang send $room --text "纪要已整理好" --json
 tongwang send-file $room --path ".\会议纪要.pdf" --json
 tongwang skill export --out ".\tongwang-skill.zip"
 ~~~
 
 `$room` 使用界面复制的完整标识，`$cursor` 使用上次读取返回的 `next_cursor`。AI 接入后持续监听，在当前 AI 对话中提醒你有新消息。发完消息或办完任务后仍保持连接，直到你说“关闭会话”或“停止监听”。如果 AI 工具无法在空闲时接收后台事件，需要保持监听任务运行。意外断开后从上次处理的游标补收消息。向同网发言需要你明确交代。
+
+`--incoming-only` 让本地 CLI 只输出其他成员的消息和附件。`watch` 约每 0.3 秒检查一次本机已同步的消息，每条消息单独输出并立即刷新。AI 工具直接订阅标准输出的行事件；只能轮询时可在工具内部每秒检查一次，并在有新消息时唤醒模型。按批读取可用 `tongwang wait $room --after $cursor --incoming-only --timeout 600 --json`。有新消息会提前返回，空闲满 10 分钟才返回空批次。工具层用返回的 `next_cursor` 继续等待，可避免定时让模型重读上下文。
 
 ## 构建与验证
 

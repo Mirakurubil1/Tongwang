@@ -85,6 +85,7 @@ def arguments():
     for name in ("wait", "watch"):
         p = action(top, name, "等待一批消息" if name == "wait" else "逐条输出后续消息", "room")
         p.add_argument("--after", required=True, metavar="C")
+        p.add_argument("--incoming-only", action="store_true", help="只接收其他成员的消息和附件")
         if name == "watch":
             p.add_argument("--jsonl", action="store_true", help="每条事件一行 JSON")
         else:
@@ -195,7 +196,12 @@ def page(store, args, after=None):
             FROM messages m JOIN people p ON p.id=m.sender_id LEFT JOIN peer_keys k ON k.person=p.id
             LEFT JOIN peer_messages x ON x.mid=m.id WHERE m.room_id=? AND m.id>?"""
         start = position(store, ref, "c", after) if after else 0
-        values = [room, max(start, member["cleared_to"])]
+        start = max(start, member["cleared_to"])
+        values = [room, start]
+        incoming_only = getattr(args, "incoming_only", False)
+        if incoming_only:
+            sql += " AND m.sender_id != ?"
+            values.append(member["person_id"])
         if before := getattr(args, "before", None):
             sql += " AND m.id<?"
             values.append(position(store, ref, "h", before))
@@ -208,6 +214,11 @@ def page(store, args, after=None):
         rows = rows[:limit]
         if not after:
             rows.reverse()
+        next_id = rows[-1]["id"] if rows else start
+        if incoming_only and not more:
+            # Also consume trailing local messages from the same read snapshot.
+            latest = db.execute("SELECT MAX(id) FROM messages WHERE room_id=?", (room,)).fetchone()[0]
+            next_id = max(next_id, latest or 0)
         messages = []
         for r in rows:
             messages.append({"id": r["ref"], "sender_id": r["sender_id"], "sender": r["sender"],
@@ -219,7 +230,7 @@ def page(store, args, after=None):
         return {"room": {"ref": ref, "name": name, "kind": room_info["kind"]},
                 "me": {"id": "P-" + store.key, "name": store.me(db)["name"]}, "messages": messages,
                 "more": more, "older_cursor": marker(store, ref, "h", rows[0]["id"]) if rows else None,
-                "next_cursor": marker(store, ref, "c", rows[-1]["id"] if rows else max(start, member["cleared_to"]))}
+                "next_cursor": marker(store, ref, "c", next_id)}
 
 
 def delivery(db, store, member, msg):

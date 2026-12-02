@@ -163,16 +163,23 @@ def main():
             c.cli('send', direct, '--text', '越权', error='ROOM_NOT_FOUND')
             c.cli('download', direct, attachment['id'], '--out', str(root / 'denied'), error='ROOM_NOT_FOUND')
             cursor = b.cli('read', direct)['next_cursor']
+            b.cli('send', direct, '--text', '我自己的消息')
+            local = b.cli('wait', direct, '--after', cursor, '--timeout', '0')
+            assert [msg['body'] for msg in local['messages']] == ['我自己的消息']
+            skipped = b.cli('wait', direct, '--after', cursor, '--incoming-only', '--timeout', '0')
+            assert skipped['messages'] == [] and skipped['next_cursor'] == local['next_cursor']
             with ThreadPoolExecutor() as pool:
-                pending = pool.submit(b.cli, 'wait', direct, '--after', cursor, '--timeout', '15')
+                pending = pool.submit(b.cli, 'wait', direct, '--after', cursor, '--incoming-only', '--timeout', '600')
                 a.cli('send', direct, '--text', '新消息')
-                event = pending.result()['messages'][0]
-                assert event['body'] == '新消息'
-            watcher = subprocess.Popen([*CLI, 'watch', direct, '--after', event['cursor'], '--jsonl'],
+                events = pending.result(timeout=15)['messages']
+                assert [msg['body'] for msg in events] == ['新消息']
+            watcher = subprocess.Popen([*CLI, 'watch', direct, '--after', cursor, '--incoming-only', '--jsonl'],
                                        env=b.env, stdout=subprocess.PIPE, encoding='utf-8')
             with ThreadPoolExecutor() as pool:
                 line = pool.submit(watcher.stdout.readline)
                 try:
+                    assert json.loads(line.result(timeout=15))['message']['id'] == events[0]['id']
+                    line = pool.submit(watcher.stdout.readline)
                     text = '他说 "方案 B" & C:\\中文路径'
                     a.cli('send', direct, '--text', text)
                     event = json.loads(line.result(timeout=15))['message']
@@ -195,7 +202,7 @@ def main():
             assert b.cli('rooms', 'show', direct)['unread'] == 0
             b.cli('rooms', 'clear-local', direct)
             b.cli('read', direct, error='ROOM_NOT_FOUND')
-            assert len(a.cli('read', direct)['messages']) == 3
+            eventually(lambda: len(a.cli('read', direct)['messages']) == 4)
             multiline = '第一行\n第二行'
             sent = subprocess.run([*CLI, 'send', direct, '--stdin', '--json'], env=a.env, input=multiline,
                                   capture_output=True, encoding='utf-8', timeout=15)
