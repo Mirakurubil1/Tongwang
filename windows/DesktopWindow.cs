@@ -81,6 +81,7 @@ namespace Bingliao
         private DateTime keepOpenUntil;
         private long notificationRoom;
         private string tabUnread = "";
+        private Icon unreadTrayIcon;
         private string navKey;
         private long roomToReveal;
         private readonly HashSet<string> expandedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -132,7 +133,7 @@ namespace Bingliao
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            if (!expanded) FloatingIcon.Present(Handle, !String.IsNullOrEmpty(tabUnread));
+            if (!expanded) FloatingIcon.Present(Handle, tabUnread);
         }
 
         protected override void WndProc(ref Message message)
@@ -161,11 +162,15 @@ namespace Bingliao
         private void SetTabUnread(int count)
         {
             string text = count > 0 ? CountText(count) : "";
+            string description = count > 0 ? AppPaths.Product + " · " + count + " 条未读" : AppPaths.Product;
+            if (description != tray.Text) AccessibleName = tray.Text = description;
             if (text == tabUnread) return;
-            bool badgeChanged = (text.Length == 0) != (tabUnread.Length == 0);
+            var nextIcon = text.Length > 0 ? FloatingIcon.CreateTrayIcon(text) : null;
+            tray.Icon = nextIcon ?? Icon;
+            if (unreadTrayIcon != null) unreadTrayIcon.Dispose();
+            unreadTrayIcon = nextIcon;
             tabUnread = text;
-            AccessibleName = tray.Text = count > 0 ? AppPaths.Product + " · " + text + " 条未读" : AppPaths.Product;
-            if (badgeChanged && !expanded && IsHandleCreated) FloatingIcon.Present(Handle, count > 0);
+            if (!expanded && IsHandleCreated) FloatingIcon.Present(Handle, text);
         }
 
         private Control BrandMark()
@@ -394,6 +399,9 @@ namespace Bingliao
             trayMenu.Items.Add("自动加入局域网", null, async delegate { Expand(true); await ConnectLocalAsync(false); });
             trayMenu.Items.Add(connectButton);
             trayMenu.Items.Add("旧版主机连接", null, async delegate { Expand(true); await ChangeConnectionAsync(); });
+#if PORTABLE
+            UseUpdates();
+#endif
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add("退出并聊", null, delegate { Close(); });
             tray.DoubleClick += delegate { Expand(true); };
@@ -523,7 +531,7 @@ namespace Bingliao
             SetTabInteraction();
             Bounds = FloatingPlacement.Clamp(resting, Screen.FromRectangle(resting).WorkingArea);
             AdjustRegion();
-            FloatingIcon.Present(Handle, tabUnread.Length > 0);
+            FloatingIcon.Present(Handle, tabUnread);
         }
 
         private void EnableDrag(Control handle)
@@ -823,10 +831,14 @@ namespace Bingliao
 
         protected override void OnFormClosed(FormClosedEventArgs args)
         {
+#if PORTABLE
+            StopUpdates();
+#endif
             hoverTimer.Dispose();
             pollTimer.Dispose();
             tray.Visible = false;
             tray.Dispose();
+            if (unreadTrayIcon != null) unreadTrayIcon.Dispose();
             trayMenu.Dispose();
             roomMenu.Dispose();
             tooltip.Dispose();

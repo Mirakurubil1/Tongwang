@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("并聊安装程序")]
 [assembly: AssemblyProduct("并聊")]
-[assembly: AssemblyVersion("2.0.1.0")]
+[assembly: AssemblyVersion("2.0.2.0")]
 
 namespace Bingliao
 {

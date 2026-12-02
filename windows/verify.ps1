@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
 $work = Split-Path -Parent $PSScriptRoot
-$installer = (Resolve-Path -LiteralPath (Join-Path $work 'outputs/Bingliao-Desktop-Setup-x64-v2.0.1.exe')).Path
+$installer = (Resolve-Path -LiteralPath (Join-Path $work 'outputs/Bingliao-Desktop-Setup-x64-v2.0.2.exe')).Path
 $sample = Join-Path (Join-Path $work 'outputs') ('bingliao-installer-test-' + [Guid]::NewGuid().ToString('N'))
 $program = Join-Path $sample 'Bingliao'
 $chatData = Join-Path $sample 'user-data'
@@ -57,21 +57,23 @@ Write-Output 'PASS: EXE resource installation, shortcut creation, reinstall/roll
 
 $clientVerifier = Join-Path $sample 'VerifyDesktop.exe'
 $clientSources = @('Shared.cs','DesktopLauncher.cs','DesktopApi.cs','DesktopDialogs.cs','DesktopWindow.cs','ImageAttachment.cs','FloatingIcon.cs','DesktopSession.cs','LocalNode.cs','CliRegistration.cs','VerifyDesktop.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
-$brand = '/resource:' + (Join-Path $PSScriptRoot 'bingliao.png') + ',Bingliao.Brand.png'
 $desktopAssembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $program 'Tongwang.exe')))
-$floatingPath = Join-Path $sample 'floating.png'
-$sourceIcon = $desktopAssembly.GetManifestResourceStream('Bingliao.Floating.png')
-try {
-    $targetIcon = [IO.File]::Create($floatingPath)
-    try { $sourceIcon.CopyTo($targetIcon) } finally { $targetIcon.Dispose() }
-} finally { $sourceIcon.Dispose() }
-$floating = '/resource:' + $floatingPath + ',Bingliao.Floating.png'
-& $csc /nologo /platform:x64 /codepage:65001 /main:Bingliao.DesktopCheck /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Net.Http.dll /reference:System.Security.dll /reference:System.Web.Extensions.dll ("/out:" + $clientVerifier) $brand $floating @clientSources
+$iconResources = foreach ($name in @('Brand.png','Floating.png','FloatingUnread.png')) {
+    $path = Join-Path $sample $name
+    $resource = 'Bingliao.' + $name
+    $sourceIcon = $desktopAssembly.GetManifestResourceStream($resource)
+    try {
+        $targetIcon = [IO.File]::Create($path)
+        try { $sourceIcon.CopyTo($targetIcon) } finally { $targetIcon.Dispose() }
+    } finally { $sourceIcon.Dispose() }
+    '/resource:' + $path + ',' + $resource
+}
+& $csc /nologo /platform:x64 /codepage:65001 /main:Bingliao.DesktopCheck /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Net.Http.dll /reference:System.Security.dll /reference:System.Web.Extensions.dll ("/out:" + $clientVerifier) @iconResources @clientSources
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile desktop verification' }
 & $clientVerifier $python (Join-Path $sample 'http_fixture.py') $sample
 if ($LASTEXITCODE -ne 0) { throw 'Desktop client verification failed' }
 
-$portable = (Resolve-Path -LiteralPath (Join-Path $work 'outputs/Bingliao-Portable-x64-v2.0.1.exe')).Path
+$portable = (Resolve-Path -LiteralPath (Join-Path $work 'outputs/Bingliao-Portable-x64-v2.0.2.exe')).Path
 $portableVerifier = Join-Path $sample 'VerifyPortable.exe'
 & $csc /nologo /platform:x64 /codepage:65001 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ("/out:" + $portableVerifier) (Join-Path $PSScriptRoot 'VerifyPortable.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile portable verification' }

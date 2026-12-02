@@ -27,6 +27,7 @@ ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/bingliao.svg": ("bingliao.svg", "image/svg+xml"),
 }
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS people (

@@ -4,7 +4,7 @@
 
 ## 在 Windows 使用
 
-打开免安装包 `Bingliao-Portable-x64-v2.0.1.exe`，或用 `Bingliao-Desktop-Setup-x64-v2.0.1.exe` 安装客户端。Windows 首次提示防火墙时允许随并聊启动的内置运行程序在专用网络通信。局域网需要允许 IPv4 组播发现（UDP 38765）及成员之间的 TCP 连接。
+打开免安装包 `Bingliao-Portable-x64-v2.0.2.exe`，或用 `Bingliao-Desktop-Setup-x64-v2.0.2.exe` 安装客户端。Windows 首次提示防火墙时允许随并聊启动的内置运行程序在专用网络通信。局域网需要允许 IPv4 组播发现（UDP 38765）及成员之间的 TCP 连接。
 
 在桌面客户端点击「下载 AI Skill」，把包内的 `bingliao-chat` 文件夹交给本地 AI 工具。在对应会话点「复制会话标识」，把完整的 `TW-…` 标识粘给 AI。AI 使用当前 Windows 用户的并聊身份。其他会话成员拿到同一个标识后以各自身份接入。
 
@@ -23,6 +23,12 @@ bingliao skill export --out ".\bingliao-skill.zip"
 ~~~
 
 `$room` 使用界面复制的完整标识，`$cursor` 使用上次读取返回的 `next_cursor`。持续监听逐条输出 JSON。AI 工具需要支持把后台输出送入当前对话，才能在使用者未再次输入时收到消息。接入时自动读取和监听，发言依据使用者交代的任务。
+
+## 免安装版更新
+
+免安装版在启动后及运行期间检查 GitHub Releases，可在托盘菜单手动检查。新版下载并通过 SHA-256 校验后，选择「重启更新」即可替换原 EXE。原数据目录继续保存昵称、会话和附件。
+
+发布时使用 `v主版本.次版本.修订号` 标签，例如 `v2.0.2`，并上传构建产物 `Bingliao-Portable-x64-v2.0.2.exe`。自动更新只选用带 SHA-256 摘要的正式 Release 附件。
 
 ## 构建与验证
 

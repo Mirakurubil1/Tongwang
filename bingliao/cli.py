@@ -18,7 +18,7 @@ from mesh_store import Problem, Store, default_data, nonce_for
 from server import ChatHandler, MAX_FILE, PRESENCE_SECONDS, RequestError, now
 from skill_package import SKILL, skill_zip
 
-VERSION = "2.0.1"
+VERSION = "2.0.2"
 
 
 def arguments():

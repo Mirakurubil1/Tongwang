@@ -91,7 +91,7 @@ internal static class VerifyPortable
                     if (step == 3 && (bool)type.GetField("roomLoaded",flags).GetValue(window))
                     {
                         var compact = window.Bounds;
-                        Check(compact.Width == compact.Height && compact.Width <= 80, "Windows resized the visible circular float to " + compact.Size);
+                        Check(compact.Width == compact.Height && compact.Width <= 80, "Windows resized the visible chat float to " + compact.Size);
                         type.GetMethod("Expand",flags).Invoke(window,new object[]{false});
                         var start = (Button)type.GetField("startButton",flags).GetValue(window);
                         Check(type.GetField("findButton",flags) == null, "The duplicate Find button is still present");
@@ -153,7 +153,7 @@ internal static class VerifyPortable
         using (var window = (Form)Activator.CreateInstance(windowType, true))
         {
             window.CreateControl();
-            Check(window.TopMost && window.Width == window.Height && window.Width <= 80, "The standalone EXE did not load the compact circular float");
+            Check(window.TopMost && window.Width == window.Height && window.Width <= 80, "The standalone EXE did not load the compact chat float");
             window.Close();
         }
 

@@ -133,11 +133,12 @@ namespace Bingliao
                 window.Location = initial.Location;
 
                 int center = initial.Width / 2;
-                Check(window.TopMost && initial.Width == initial.Height && initial.Width <= 80, "Float should start round and compact");
+                Check(window.TopMost && initial.Width == initial.Height && initial.Width <= 80, "Float should start compact");
                 Check(window.Region == null, "A binary window region clips the smooth rim and exterior shadow");
                 int hitCenter = HitTest(window, center, center), hitShadow = HitTest(window, center, initial.Height - 6);
-                Check(hitCenter == 1 && hitShadow == -1 && HitTest(window, 19, 15) == 1 && HitTest(window, center, 15) == -1,
-                    "The cat face and ears should accept clicks, while the shadow and gap between the ears should not");
+                Check(hitCenter == 1 && hitShadow == -1 && HitTest(window, center, 15) == 1 && HitTest(window, 11, 9) == -1,
+                    "The rounded icon should accept clicks inside its tile while allowing them through the shadow and corners");
+                VerifyUnreadIcon(window);
                 Mouse(window, LeftDown, center, center);
                 Mouse(window, LeftUp, center, center);
                 Check(window.Bounds == initial, "A single click opened or moved the chat");
@@ -164,7 +165,7 @@ namespace Bingliao
                 VerifySidebarFolders(window);
                 window.Close();
             }
-            Console.WriteLine("PASS: cat silhouette hit area, hover, single-click, double-click, drag and collapse.");
+            Console.WriteLine("PASS: rounded icon hit area, hover, single-click, double-click, drag and collapse.");
         }
 
         private static void VerifyImageCard()
@@ -187,21 +188,45 @@ namespace Bingliao
 
         private static void VerifyFloatingPixels()
         {
-            using (var icon = FloatingIcon.Render(false))
-            using (var unread = FloatingIcon.Render(true))
+            using (var icon = FloatingIcon.Render(""))
+            using (var unread = FloatingIcon.Render("3"))
+            using (var more = FloatingIcon.Render("12"))
+            using (var capped = FloatingIcon.Render("99+"))
             {
                 int center = icon.Width / 2;
                 Check(icon.GetPixel(0, 0).A == 0 && icon.GetPixel(center, icon.Height - 1).A == 0, "Shadow clipped at the window boundary");
-                int near = icon.GetPixel(center, 65).A, far = icon.GetPixel(center, 71).A;
+                int near = icon.GetPixel(center, 69).A, far = icon.GetPixel(center, 74).A;
                 Check(near > far && far > 0 && near < 128, "Missing translucent shadow below the face");
-                var rim = from x in Enumerable.Range(12, 28) from y in Enumerable.Range(7, 18)
+                var rim = from x in Enumerable.Range(10, 18) from y in Enumerable.Range(7, 19)
                           let alpha = icon.GetPixel(x, y).A where alpha > 128 && alpha < 240 select alpha;
                 Check(rim.Distinct().Count() >= 6, "The curved edge lost its antialiasing");
-                var dot = unread.GetPixel(59, 21);
-                Check(dot.R > dot.B && dot != icon.GetPixel(59, 21) && unread.GetPixel(center, center) == icon.GetPixel(center, center),
-                    "Unread indicator should be a separate dot over the same brand");
+                var paw = unread.GetPixel(51, 38);
+                Check(paw.R > paw.B && paw != icon.GetPixel(51, 38), "Unread artwork is missing its raised paw");
+                var countPixels = from x in Enumerable.Range(47, 16) from y in Enumerable.Range(19, 12) select new Point(x, y);
+                Check(countPixels.Count(p => unread.GetPixel(p.X, p.Y) != more.GetPixel(p.X, p.Y)) > 12, "The bubble did not redraw the updated number");
+                var plusPixels = countPixels.Where(p => p.X >= 59 && p.Y >= 23 && p.Y <= 28);
+                Check(countPixels.Count(p => capped.GetPixel(p.X, p.Y).R < 90) >= 10 && plusPixels.Count(p => capped.GetPixel(p.X, p.Y).R < 160) >= 4,
+                    "The capped unread count including the plus sign should fit the bubble");
             }
-            Console.WriteLine("PASS: smooth alpha rim, fading exterior shadow and unread dot.");
+            Console.WriteLine("PASS: smooth rounded edges, fading exterior shadow, raised paw and live unread count.");
+        }
+
+        private static void VerifyUnreadIcon(DesktopWindow window)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var update = typeof(DesktopWindow).GetMethod("SetTabUnread", flags);
+            var tray = (NotifyIcon)typeof(DesktopWindow).GetField("tray", flags).GetValue(window);
+            update.Invoke(window, new object[] { 3 });
+            var first = tray.Icon;
+            Check(first != window.Icon && tray.Text.Contains("3 条未读"), "The tray did not publish the unread design");
+            update.Invoke(window, new object[] { 12 });
+            Check(tray.Icon != first && tray.Text.Contains("12 条未读"), "The tray did not update an existing nonzero count");
+            update.Invoke(window, new object[] { 103 });
+            var capped = tray.Icon;
+            update.Invoke(window, new object[] { 108 });
+            Check(tray.Icon == capped && tray.Text.Contains("108 条未读"), "The capped icon and exact tooltip count should update independently");
+            update.Invoke(window, new object[] { 0 });
+            Check(tray.Icon == window.Icon, "Clearing unread messages did not restore the idle icon");
         }
 
         private static int HitTest(Form window, int x, int y)

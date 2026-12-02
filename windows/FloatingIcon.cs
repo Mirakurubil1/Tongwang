@@ -3,7 +3,9 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Drawing.Text;
 using System.Runtime.InteropServices;
+using System.Windows.Forms;
 
 namespace Bingliao
 {
@@ -13,6 +15,8 @@ namespace Bingliao
         internal const int LayeredStyle = 0x80000; // WS_EX_LAYERED
         private static readonly Bitmap Brand = new Bitmap(typeof(FloatingIcon), "Brand.png");
         private static readonly Bitmap Floating = new Bitmap(typeof(FloatingIcon), "Floating.png");
+        private static readonly Bitmap FloatingUnread = new Bitmap(typeof(FloatingIcon), "FloatingUnread.png");
+        private static readonly Rectangle Artwork = new Rectangle(10, 7, 60, 60);
 
         internal static bool Contains(Point point)
         {
@@ -28,24 +32,52 @@ namespace Bingliao
             graphics.DrawImage(Brand, bounds);
         }
 
-        internal static Bitmap Render(bool unread)
+        internal static Bitmap Render(string count)
         {
-            var image = Floating.Clone(new Rectangle(0, 0, Size, Size), PixelFormat.Format32bppPArgb);
-            if (!unread) return image;
+            var source = count.Length == 0 ? Floating : FloatingUnread;
+            var image = source.Clone(new Rectangle(0, 0, Size, Size), PixelFormat.Format32bppPArgb);
+            if (count.Length == 0) return image;
             using (var graphics = Graphics.FromImage(image))
+            using (var font = new Font("Segoe UI", count.Length == 1 ? 13f : count.Length == 2 ? 11.5f : 9f, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var ink = new SolidBrush(Color.FromArgb(40, 32, 82)))
+            using (var alignment = StringFormat.GenericTypographic)
             {
-                graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                graphics.FillEllipse(Brushes.White, 53, 15, 12, 12);
-                using (var fill = new SolidBrush(Color.FromArgb(218, 66, 81)))
-                    graphics.FillEllipse(fill, 55, 17, 8, 8);
+                graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                alignment.Alignment = StringAlignment.Center;
+                alignment.LineAlignment = StringAlignment.Center;
+                alignment.FormatFlags |= StringFormatFlags.NoWrap;
+                var bubble = new RectangleF(Artwork.X + 150 * Artwork.Width / 256f, Artwork.Y + 49 * Artwork.Height / 256f,
+                    84 * Artwork.Width / 256f, 56 * Artwork.Height / 256f);
+                graphics.DrawString(count, font, ink, bubble, alignment);
             }
             return image;
         }
 
-        // WinForms regions have a binary edge. Present premultiplied pixels directly to the compositor.
-        internal static void Present(IntPtr window, bool unread)
+        internal static Icon CreateTrayIcon(string count)
         {
-            using (var image = Render(unread))
+            int size = SystemInformation.SmallIconSize.Width;
+            using (var image = Render(count))
+            using (var bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb))
+            {
+                using (var graphics = Graphics.FromImage(bitmap))
+                {
+                    graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    graphics.PixelOffsetMode = PixelOffsetMode.Half;
+                    graphics.DrawImage(image, new Rectangle(0, 0, size, size), Artwork, GraphicsUnit.Pixel);
+                }
+                IntPtr handle = bitmap.GetHicon();
+                try
+                {
+                    using (var icon = Icon.FromHandle(handle)) return (Icon)icon.Clone();
+                }
+                finally { DestroyIcon(handle); }
+            }
+        }
+
+        // WinForms regions have a binary edge. Present premultiplied pixels directly to the compositor.
+        internal static void Present(IntPtr window, string count)
+        {
+            using (var image = Render(count))
             {
                 IntPtr dc = CreateCompatibleDC(IntPtr.Zero);
                 if (dc == IntPtr.Zero) throw new Win32Exception();
@@ -79,5 +111,6 @@ namespace Bingliao
         [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr dc, IntPtr handle);
         [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr handle);
         [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
+        [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
     }
 }
