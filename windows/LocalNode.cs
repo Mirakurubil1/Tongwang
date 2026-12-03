@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-namespace Tongwang
+namespace Bingliao
 {
     public sealed class LocalEndpoint
     {

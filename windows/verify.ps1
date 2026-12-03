@@ -1,9 +1,9 @@
 $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
 $work = Split-Path -Parent $PSScriptRoot
-$installer = (Resolve-Path -LiteralPath (Join-Path $work 'outputs/Tongwang-Desktop-Setup-x64-v2.0.0.exe')).Path
-$sample = Join-Path (Join-Path $work 'outputs') ('tongwang-installer-test-' + [Guid]::NewGuid().ToString('N'))
-$program = Join-Path $sample 'Tongwang'
+$installer = (Resolve-Path -LiteralPath (Join-Path $work 'outputs/Bingliao-Desktop-Setup-x64-v2.0.3.exe')).Path
+$sample = Join-Path (Join-Path $work 'outputs') ('bingliao-installer-test-' + [Guid]::NewGuid().ToString('N'))
+$program = Join-Path $sample 'Bingliao'
 $chatData = Join-Path $sample 'user-data'
 New-Item -ItemType Directory -Path $sample | Out-Null
 
@@ -56,22 +56,24 @@ finally {
 Write-Output 'PASS: EXE resource installation, shortcut creation, reinstall/rollback without data loss, and packaged server startup and shutdown.'
 
 $clientVerifier = Join-Path $sample 'VerifyDesktop.exe'
-$clientSources = @('Shared.cs','DesktopLauncher.cs','DesktopApi.cs','DesktopDialogs.cs','DesktopWindow.cs','MarkdownBody.cs','FloatingIcon.cs','DesktopSession.cs','LocalNode.cs','CliRegistration.cs','VerifyDesktop.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
-$brand = '/resource:' + (Join-Path $PSScriptRoot 'tongwang.png') + ',Tongwang.Brand.png'
+$clientSources = @('Shared.cs','DesktopLauncher.cs','DesktopApi.cs','DesktopDialogs.cs','DesktopWindow.cs','MarkdownBody.cs','ImageAttachment.cs','FloatingIcon.cs','DesktopSession.cs','LocalNode.cs','CliRegistration.cs','VerifyDesktop.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $desktopAssembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $program 'Tongwang.exe')))
-$floatingPath = Join-Path $sample 'floating.png'
-$sourceIcon = $desktopAssembly.GetManifestResourceStream('Tongwang.Floating.png')
-try {
-    $targetIcon = [IO.File]::Create($floatingPath)
-    try { $sourceIcon.CopyTo($targetIcon) } finally { $targetIcon.Dispose() }
-} finally { $sourceIcon.Dispose() }
-$floating = '/resource:' + $floatingPath + ',Tongwang.Floating.png'
-& $csc /nologo /platform:x64 /codepage:65001 /main:Tongwang.DesktopCheck /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Net.Http.dll /reference:System.Security.dll /reference:System.Web.Extensions.dll ("/out:" + $clientVerifier) $brand $floating @clientSources
+$iconResources = foreach ($name in @('Brand.png','Floating.png','FloatingUnread.png')) {
+    $path = Join-Path $sample $name
+    $resource = 'Bingliao.' + $name
+    $sourceIcon = $desktopAssembly.GetManifestResourceStream($resource)
+    try {
+        $targetIcon = [IO.File]::Create($path)
+        try { $sourceIcon.CopyTo($targetIcon) } finally { $targetIcon.Dispose() }
+    } finally { $sourceIcon.Dispose() }
+    '/resource:' + $path + ',' + $resource
+}
+& $csc /nologo /platform:x64 /codepage:65001 /main:Bingliao.DesktopCheck /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Net.Http.dll /reference:System.Security.dll /reference:System.Web.Extensions.dll ("/out:" + $clientVerifier) @iconResources @clientSources
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile desktop verification' }
 & $clientVerifier $python (Join-Path $sample 'http_fixture.py') $sample
 if ($LASTEXITCODE -ne 0) { throw 'Desktop client verification failed' }
 
-$portable = (Resolve-Path -LiteralPath (Join-Path $work 'outputs/Tongwang-Portable-x64-v2.0.0.exe')).Path
+$portable = (Resolve-Path -LiteralPath (Join-Path $work 'outputs/Bingliao-Portable-x64-v2.0.3.exe')).Path
 $portableVerifier = Join-Path $sample 'VerifyPortable.exe'
 & $csc /nologo /platform:x64 /codepage:65001 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll ("/out:" + $portableVerifier) (Join-Path $PSScriptRoot 'VerifyPortable.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Could not compile portable verification' }
@@ -83,7 +85,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Packaged peer/CLI verification failed' }
 $verifiedFolder = (Resolve-Path -LiteralPath $sample).Path
 $expectedParent = [IO.Path]::GetFullPath((Join-Path $work 'outputs'))
 if ((Split-Path -Parent $verifiedFolder) -ne $expectedParent -or
-    (Split-Path -Leaf $verifiedFolder) -notmatch '^tongwang-installer-test-[0-9a-f]{32}$' -or
+    (Split-Path -Leaf $verifiedFolder) -notmatch '^bingliao-installer-test-[0-9a-f]{32}$' -or
     ((Get-Item -LiteralPath $verifiedFolder).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'Unexpected verification fixture path'
 }

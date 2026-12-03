@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 
-namespace Tongwang
+namespace Bingliao
 {
     internal static class CommandLine
     {

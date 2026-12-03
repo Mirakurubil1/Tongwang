@@ -9,11 +9,11 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("同网安装程序")]
-[assembly: AssemblyProduct("同网")]
-[assembly: AssemblyVersion("2.0.0.0")]
+[assembly: AssemblyTitle("并聊安装程序")]
+[assembly: AssemblyProduct("并聊")]
+[assembly: AssemblyVersion("2.0.3.0")]
 
-namespace Tongwang
+namespace Bingliao
 {
     internal static class Installation
     {
@@ -129,7 +129,7 @@ namespace Tongwang
                 dynamic link = shortcut;
                 link.TargetPath = target;
                 link.WorkingDirectory = Path.GetDirectoryName(target);
-                link.Description = "同网 · 局域网聊天";
+                link.Description = "并聊 · 局域网聊天";
                 link.IconLocation = target + ",0";
                 link.Save();
             }
@@ -164,7 +164,7 @@ namespace Tongwang
                     return;
                 }
 
-                if (MessageBox.Show("卸载同网？聊天记录和附件会保留。", AppPaths.Product,
+                if (MessageBox.Show("卸载并聊？聊天记录和附件会保留。", AppPaths.Product,
                     MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
                 Installation.RequireOwnedFolder(AppPaths.Install);
                 var temporary = Path.Combine(Path.GetTempPath(), "Tongwang-uninstall-" + Guid.NewGuid().ToString("N") + ".exe");
@@ -179,7 +179,7 @@ namespace Tongwang
         {
             using (var appLock = new AppLock())
             {
-                if (!appLock.Acquired) throw new IOException("请先关闭同网服务窗口，再卸载。");
+                if (!appLock.Acquired) throw new IOException("请先关闭并聊服务窗口，再卸载。");
                 Installation.RequireOwnedFolder(AppPaths.Install);
                 var removed = Path.Combine(AppPaths.Programs, "Tongwang-removed-" + Guid.NewGuid().ToString("N"));
                 Directory.Move(AppPaths.Install, removed);
@@ -196,7 +196,7 @@ namespace Tongwang
                     throw;
                 }
                 Installation.CleanTemporaryFolder(AppPaths.Programs, removed);
-                MessageBox.Show("同网已卸载。聊天记录和附件已保留。", AppPaths.Product);
+                MessageBox.Show("并聊已卸载。聊天记录和附件已保留。", AppPaths.Product);
             }
         }
     }
@@ -213,7 +213,7 @@ namespace Tongwang
             {
                 if (!appLock.Acquired)
                 {
-                    AppPaths.ShowProblem("请先从托盘菜单退出同网，再安装。");
+                    AppPaths.ShowProblem("请先从托盘菜单退出并聊，再安装。");
                     return;
                 }
                 using (var window = new SetupWindow())
@@ -222,7 +222,7 @@ namespace Tongwang
             if (launch)
             {
                 try { Process.Start(new ProcessStartInfo(Path.Combine(AppPaths.Install, "Tongwang.exe")) { UseShellExecute = true }); }
-                catch (Exception error) { AppPaths.ShowProblem("同网已安装，请从桌面或开始菜单打开。" + error.Message); }
+                catch (Exception error) { AppPaths.ShowProblem("并聊已安装，请从桌面或开始菜单打开。" + error.Message); }
             }
         }
     }
@@ -231,7 +231,7 @@ namespace Tongwang
     {
         private readonly Button action = new Button { Text = "安装" };
         private readonly Label detail = new Label();
-        private readonly CheckBox launch = new CheckBox { Checked = true, Text = "安装后打开同网" };
+        private readonly CheckBox launch = new CheckBox { Checked = true, Text = "安装后打开并聊" };
         private bool installing;
         private bool installed;
 
@@ -239,7 +239,7 @@ namespace Tongwang
 
         internal SetupWindow()
         {
-            Text = "安装同网 " + AppPaths.Version;
+            Text = "安装并聊 " + AppPaths.Version;
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             Font = new Font("Microsoft YaHei UI", 9);
             ClientSize = new Size(454, 205);
@@ -247,7 +247,7 @@ namespace Tongwang
             MinimizeBox = false;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            var heading = new Label { Text = "安装同网", Font = new Font(Font.FontFamily, 15, FontStyle.Bold) };
+            var heading = new Label { Text = "安装并聊", Font = new Font(Font.FontFamily, 15, FontStyle.Bold) };
             heading.SetBounds(22, 16, 413, 33);
             detail.Text = "安装到当前 Windows 账户，并添加桌面和开始菜单快捷方式。";
             detail.SetBounds(24, 62, 405, 51);
@@ -268,16 +268,16 @@ namespace Tongwang
             }
             installing = true;
             action.Enabled = false;
-            detail.Text = "正在安装同网…";
+            detail.Text = "正在安装并聊…";
             try
             {
                 await Task.Run(() =>
                 {
-                    using (var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("Tongwang.payload"))
+                    using (var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("Bingliao.payload"))
                         Installation.Install(payload, AppPaths.Install, Installation.AddShellEntries);
                 });
                 installed = true;
-                detail.Text = "安装完成。可从桌面或开始菜单打开同网。";
+                detail.Text = "安装完成。可从桌面或开始菜单打开并聊。";
                 action.Text = "完成";
             }
             catch (Exception error)

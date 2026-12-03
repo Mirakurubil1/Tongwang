@@ -1,4 +1,4 @@
-"""Tongwang command line for the currently signed-in local person."""
+"""Bingliao command line for the currently signed-in local person."""
 import argparse
 import hashlib
 import http.client
@@ -18,7 +18,7 @@ from mesh_store import Problem, Store, default_data, nonce_for
 from server import ChatHandler, MAX_FILE, PRESENCE_SECONDS, RequestError, now
 from skill_package import SKILL, skill_zip
 
-VERSION = "2.0.0"
+VERSION = "2.0.3"
 
 
 def arguments():
@@ -33,7 +33,7 @@ def arguments():
                 self.exit(2)
             super().error(message)
 
-    parser = Parser(prog="tongwang", description="同网局域网聊天 CLI")
+    parser = Parser(prog="bingliao", description="并聊局域网聊天 CLI")
     parser.add_argument("--version", action="version", version=VERSION)
     top = parser.add_subparsers(dest="command", required=True)
 
@@ -47,7 +47,7 @@ def arguments():
     def group(name, description):
         return top.add_parser(name, help=description).add_subparsers(required=True)
 
-    action(top, "start", "启动本机同网")
+    action(top, "start", "启动本机并聊")
     action(top, "status", "查看本机在线状态")
     action(top, "whoami", "查看当前成员身份")
     action(group("profile", "本机身份"), "set-name", "设置本机昵称", "name")
@@ -101,7 +101,7 @@ def arguments():
     action(top, "download", "下载指定消息的附件", "room", "message").add_argument("--out", required=True, type=Path)
     action(top, "delivery", "查询本人发出的消息的送达状态", "room").add_argument("--message", required=True)
     action(top, "mark-read", "更新当前成员的已读位置", "room").add_argument("--through", required=True)
-    skill = group("skill", "下载或读取同网 Skill")
+    skill = group("skill", "下载或读取并聊 Skill")
     action(skill, "show", "输出 SKILL.md")
     action(skill, "export", "导出可下载的 Skill 包").add_argument("--out", required=True, type=Path)
     return parser
@@ -333,7 +333,7 @@ def execute(args):
                 break
             time.sleep(.1)
         else:
-            raise Problem("START_FAILED", "本机同网未能启动。")
+            raise Problem("START_FAILED", "本机并聊未能启动。")
     if op in ("start", "status", "whoami"):
         with store.connect() as db:
             me = store.me(db, op == "whoami")

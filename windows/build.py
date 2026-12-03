@@ -14,8 +14,10 @@ from PIL import Image, ImageFilter
 
 HERE = Path(__file__).resolve().parent
 WORK = HERE.parent
-OUTPUT = WORK / "outputs" / "Tongwang-Desktop-Setup-x64-v2.0.0.exe"
-PORTABLE_OUTPUT = WORK / "outputs" / "Tongwang-Portable-x64-v2.0.0.exe"
+OUTPUT = WORK / "outputs" / "Bingliao-Desktop-Setup-x64-v2.0.3.exe"
+PORTABLE_OUTPUT = WORK / "outputs" / "Bingliao-Portable-x64-v2.0.3.exe"
+WEB = WORK / "bingliao" / "web"
+ICON_RESOURCES = ("Brand.png", "Floating.png", "FloatingUnread.png")
 BASE = Path(sys.base_prefix)
 TAG = f"python{sys.version_info.major}{sys.version_info.minor}"
 CSC = Path(os.environ["WINDIR"]) / "Microsoft.NET" / "Framework64" / "v4.0.30319" / "csc.exe"
@@ -32,9 +34,22 @@ def compile_executable(output, sources, icon, *options, console=False):
     subprocess.run(command, check=True)
 
 
-def make_icons(path, floating_path):
-    with Image.open(HERE / "tongwang.png") as image:
+def make_icons(scratch, path):
+    renderer = scratch / "RasterizeIcon.exe"
+    subprocess.run([str(CSC), "/nologo", "/platform:x64", "/codepage:65001", "/reference:System.Drawing.dll",
+                    "/out:" + str(renderer), str(HERE / "RasterizeIcon.cs")], check=True)
+    brand = scratch / ICON_RESOURCES[0]
+    unread = scratch / "Unread.png"
+    for source, target in (("bingliao.svg", brand), ("bingliao-unread.svg", unread)):
+        subprocess.run([str(renderer), str(WEB / source), str(target)], check=True)
+    with Image.open(brand) as image:
         image.save(path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    for artwork, name in ((brand, "Floating.png"), (unread, "FloatingUnread.png")):
+        save_float(artwork, scratch / name)
+
+
+def save_float(artwork, output):
+    with Image.open(artwork) as image:
         face = image.convert("RGBA").resize((60, 60), Image.Resampling.LANCZOS)
     mask = Image.new("L", (80, 80))
     mask.paste(face.getchannel("A"), (10, 12))
@@ -42,7 +57,7 @@ def make_icons(path, floating_path):
     floating = Image.new("RGBA", mask.size, (24, 16, 36))
     floating.putalpha(shadow)
     floating.alpha_composite(face, (10, 7))
-    floating.save(floating_path)
+    floating.save(output)
 
 
 def bundle_runtime(target):
@@ -86,34 +101,32 @@ def main():
         raise SystemExit("Build with 64-bit CPython on Windows.")
     import tempfile
 
-    desktop = ("Shared.cs", "DesktopLauncher.cs", "DesktopApi.cs", "DesktopDialogs.cs", "DesktopWindow.cs", "MarkdownBody.cs", "FloatingIcon.cs", "DesktopSession.cs", "LocalNode.cs", "CliRegistration.cs")
-    brand = "/resource:" + str(HERE / "tongwang.png") + ",Tongwang.Brand.png"
+    desktop = ("Shared.cs", "DesktopLauncher.cs", "DesktopApi.cs", "DesktopDialogs.cs", "DesktopWindow.cs", "MarkdownBody.cs", "ImageAttachment.cs", "FloatingIcon.cs", "DesktopSession.cs", "LocalNode.cs", "CliRegistration.cs")
     output = PORTABLE_OUTPUT if args.portable else OUTPUT
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="tongwang-build-", dir=WORK) as scratch:
+    with tempfile.TemporaryDirectory(prefix="bingliao-build-", dir=WORK) as scratch:
         scratch = Path(scratch)
         app = scratch / "app"
         app.mkdir()
-        icon = scratch / "tongwang.ico"
-        floating_path = scratch / "floating.png"
-        make_icons(icon, floating_path)
-        floating = "/resource:" + str(floating_path) + ",Tongwang.Floating.png"
+        icon = scratch / "bingliao.ico"
+        make_icons(scratch, icon)
+        artwork = [f"/resource:{scratch / name},Bingliao.{name}" for name in ICON_RESOURCES]
         bundle_runtime(app / "runtime")
-        for module in (WORK / "tongwang").glob("*.py"):
+        for module in (WORK / "bingliao").glob("*.py"):
             shutil.copyfile(module, app / module.name)
-        shutil.copytree(WORK / "tongwang" / "web", app / "web")
-        shutil.copytree(WORK / "tongwang" / "skills", app / "skills")
-        sys.path.insert(0, str(WORK / "tongwang"))
+        shutil.copytree(WEB, app / "web")
+        shutil.copytree(WORK / "bingliao" / "skills", app / "skills")
+        sys.path.insert(0, str(WORK / "bingliao"))
         from skill_package import skill_zip
-        (app / "tongwang-skill.zip").write_bytes(skill_zip())
+        (app / "bingliao-skill.zip").write_bytes(skill_zip())
         (app / "bin").mkdir()
-        compile_executable(app / "bin" / "tongwang.exe", ("CommandLine.cs",), icon, console=True)
+        compile_executable(app / "bin" / "bingliao.exe", ("CommandLine.cs",), icon, console=True)
 
         if not args.portable:
-            compile_executable(app / "Tongwang.exe", desktop, icon, brand, floating)
+            compile_executable(app / "Tongwang.exe", desktop, icon, *artwork)
             compile_executable(app / "Uninstall.exe", ("Shared.cs", "Installer.cs", "CliRegistration.cs"), icon, "/define:UNINSTALLER")
             shutil.copyfile(HERE / "README.md", app / "README.md")
-            (app / ".tongwang-install").write_text("Tongwang 2.0.0\n", encoding="ascii")
+            (app / ".tongwang-install").write_text("Bingliao 2.0.3\n", encoding="ascii")
 
         payload = scratch / "payload.zip"
         with ZipFile(payload, "w", ZIP_DEFLATED) as archive:
@@ -124,14 +137,14 @@ def main():
             assert archive.testzip() is None
         executable = scratch / output.name
         if args.portable:
-            compile_executable(executable, desktop + ("PortablePayload.cs",), icon, brand, floating, "/define:PORTABLE",
-                               "/resource:" + str(payload) + ",Tongwang.portable")
+            compile_executable(executable, desktop + ("PortablePayload.cs", "PortableUpdate.cs", "DesktopUpdate.cs"), icon, *artwork, "/define:PORTABLE",
+                               "/resource:" + str(payload) + ",Bingliao.portable")
         else:
-            compile_executable(executable, ("Shared.cs", "Installer.cs", "CliRegistration.cs"), icon, "/resource:" + str(payload) + ",Tongwang.payload")
+            compile_executable(executable, ("Shared.cs", "Installer.cs", "CliRegistration.cs"), icon, "/resource:" + str(payload) + ",Bingliao.payload")
         shutil.copyfile(executable, output)
         with tempfile.NamedTemporaryFile(dir=output.parent, delete=False) as skill_file:
-            skill_file.write((app / "tongwang-skill.zip").read_bytes())
-        os.replace(skill_file.name, output.parent / "tongwang-skill.zip")
+            skill_file.write((app / "bingliao-skill.zip").read_bytes())
+        os.replace(skill_file.name, output.parent / "bingliao-skill.zip")
     print(f"{output}: {output.stat().st_size:,} bytes")
 
 

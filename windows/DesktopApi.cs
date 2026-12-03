@@ -15,7 +15,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-namespace Tongwang
+namespace Bingliao
 {
     public sealed class Person
     {
@@ -287,7 +287,7 @@ namespace Tongwang
 
         internal async Task DownloadAsync(long message, string path)
         {
-            var temp = Path.Combine(Path.GetDirectoryName(path), "Tongwang-" + Guid.NewGuid().ToString("N") + ".part");
+            var temp = Path.Combine(Path.GetDirectoryName(path), "Bingliao-" + Guid.NewGuid().ToString("N") + ".part");
             try
             {
                 using (var request = Request(HttpMethod.Get, "/api/file/" + message))
@@ -307,6 +307,34 @@ namespace Tongwang
                 else File.Move(temp, path);
             }
             finally { File.Delete(temp); }
+        }
+
+        internal async Task<byte[]> ReadAttachmentAsync(long message, int maxBytes, CancellationToken cancellation)
+        {
+            using (var request = Request(HttpMethod.Get, "/api/file/" + message))
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopped.Token, cancellation))
+            {
+                timeout.CancelAfter(TimeSpan.FromSeconds(18));
+                using (var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false))
+                {
+                    await Check(response).ConfigureAwait(false);
+                    var declared = response.Content.Headers.ContentLength;
+                    if (declared > maxBytes) throw new InvalidDataException("图片太大，请下载原图查看。");
+                    using (var source = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                    using (var buffer = new MemoryStream(declared.HasValue ? (int)declared.Value : 0))
+                    {
+                        var chunk = new byte[65536];
+                        int count;
+                        while ((count = await source.ReadAsync(chunk, 0, chunk.Length, timeout.Token).ConfigureAwait(false)) != 0)
+                        {
+                            if (buffer.Length + count > maxBytes) throw new InvalidDataException("图片太大，请下载原图查看。");
+                            buffer.Write(chunk, 0, count);
+                        }
+                        if (declared.HasValue && buffer.Length != declared.Value) throw new IOException("图片未下载完整。");
+                        return buffer.ToArray();
+                    }
+                }
+            }
         }
 
         private HttpRequestMessage Request(HttpMethod method, string path)

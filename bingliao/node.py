@@ -32,7 +32,7 @@ class LocalHandler(ChatHandler):
 
     def person(self, db):
         if not secrets.compare_digest(self.session_token(), self.server.store.token):
-            raise RequestError(401, "请使用本机同网身份。")
+            raise RequestError(401, "请使用本机并聊身份。")
         return self.server.store.me(db)
 
     def join(self):
@@ -50,11 +50,11 @@ class LocalHandler(ChatHandler):
             self.send_json({"running": True, "pid": os.getpid(), "network_ready": self.server.network is not None,
                             "network_error": self.server.network_error})
         elif path == "/api/skill.zip" and not write:
-            self.send_bytes(skill_zip(), "application/zip", extra={"Content-Disposition": 'attachment; filename="tongwang-skill.zip"'})
+            self.send_bytes(skill_zip(), "application/zip", extra={"Content-Disposition": 'attachment; filename="bingliao-skill.zip"'})
         elif path == "/api/local/session" and write:
             # The browser receives this per-run secret through the URL fragment of the local launcher only.
             if self.headers.get("X-Tongwang") != "1" or self.headers.get("X-Tongwang-Launch") != self.server.browser_key:
-                self.send_json({"error": "请从同网打开浏览器。"}, 403)
+                self.send_json({"error": "请从并聊打开浏览器。"}, 403)
             else:
                 name = "tongwang_node_" + self.server.store.key[:16]
                 self.send_json({"ok": True}, extra={"Set-Cookie": name + "=" + self.server.store.token + "; HttpOnly; SameSite=Strict; Path=/"})
@@ -93,7 +93,7 @@ def instance_lock(folder):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="同网 · 自动加入局域网")
+    parser = argparse.ArgumentParser(description="并聊 · 自动加入局域网")
     parser.add_argument("--data-dir", type=Path, default=default_data())
     parser.add_argument("--interface", default=os.environ.get("TONGWANG_INTERFACE"), help="指定发现与同步使用的本机 IPv4 网卡")
     parser.add_argument("--discovery-port", type=int, default=os.environ.get("TONGWANG_DISCOVERY_PORT", DISCOVERY_PORT))
@@ -117,7 +117,7 @@ def main():
                 except (OSError, ValueError):
                     pass
                 time.sleep(.1)
-            raise SystemExit("同网正在启动，请稍后重试。")
+            raise SystemExit("并聊正在启动，请稍后重试。")
         store = Store(args.data_dir)
         prepare(store)
         with ChatServer(("127.0.0.1", 0), args.data_dir, LocalHandler) as server:
@@ -148,7 +148,7 @@ def main():
                 if args.managed:
                     print(json.dumps(info), flush=True)
                 else:
-                    print("同网已启动。按 Ctrl+C 退出。", flush=True)
+                    print("并聊已启动。按 Ctrl+C 退出。", flush=True)
                 if args.open:
                     webbrowser.open(info["browser"])
                 if args.managed:

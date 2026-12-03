@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
-namespace Tongwang
+namespace Bingliao
 {
     // Use RichEdit for both line wrapping and height measurement, including mixed CJK and code fonts.
     internal sealed class MarkdownBody : RichTextBox

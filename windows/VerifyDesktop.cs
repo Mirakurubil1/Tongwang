@@ -14,7 +14,7 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-namespace Tongwang
+namespace Bingliao
 {
     internal sealed class FixtureProcess : IDisposable
     {
@@ -119,7 +119,8 @@ namespace Tongwang
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            VerifyOnlineFinder();
+            VerifyConversationPicker();
+            VerifyImageCard();
             VerifyFloatingPixels();
             VerifyMarkdown();
             using (var window = new DesktopWindow())
@@ -133,11 +134,12 @@ namespace Tongwang
                 window.Location = initial.Location;
 
                 int center = initial.Width / 2;
-                Check(window.TopMost && initial.Width == initial.Height && initial.Width <= 80, "Float should start round and compact");
+                Check(window.TopMost && initial.Width == initial.Height && initial.Width <= 80, "Float should start compact");
                 Check(window.Region == null, "A binary window region clips the smooth rim and exterior shadow");
                 int hitCenter = HitTest(window, center, center), hitShadow = HitTest(window, center, initial.Height - 6);
-                Check(hitCenter == 1 && hitShadow == -1 && HitTest(window, 19, 15) == 1 && HitTest(window, center, 15) == -1,
-                    "The cat face and ears should accept clicks, while the shadow and gap between the ears should not");
+                Check(hitCenter == 1 && hitShadow == -1 && HitTest(window, center, 15) == 1 && HitTest(window, 11, 9) == -1,
+                    "The rounded icon should accept clicks inside its tile while allowing them through the shadow and corners");
+                VerifyUnreadIcon(window);
                 Mouse(window, LeftDown, center, center);
                 Mouse(window, LeftUp, center, center);
                 Check(window.Bounds == initial, "A single click opened or moved the chat");
@@ -179,9 +181,28 @@ namespace Tongwang
                 Mouse(window, LeftUp, center, center);
                 dropped.Offset(-20, 0);
                 Check(window.Bounds == dropped, "Dragging the second press of a double-click should only move the float");
+                VerifySidebarFolders(window);
                 window.Close();
             }
-            Console.WriteLine("PASS: cat silhouette hit area, hover, single-click, double-click, drag and collapse.");
+            Console.WriteLine("PASS: rounded icon hit area, hover, single-click, double-click, drag and collapse.");
+        }
+
+        private static void VerifyImageCard()
+        {
+            var message = new ChatMessage { file_name = "preview.PNG", file_size = 1800 };
+            using (var card = new MessageCard(message, false, SystemFonts.DefaultFont, SystemFonts.DefaultFont))
+            {
+                Check(card.NeedsPreview, "The image attachment did not request a thumbnail");
+                card.BeginPreview();
+                card.SetPreview(new Bitmap(300, 150));
+                card.Fit(540);
+                var picture = card.Controls.OfType<PictureBox>().Single();
+                Check(picture.Visible && picture.Size == new Size(300, 150), "The image thumbnail was not displayed at the expected size");
+                Check(card.Controls.OfType<Button>().Single().Top > picture.Bottom, "The original download overlaps the thumbnail");
+            }
+            message.file_size = ImageAttachment.ByteLimit + 1;
+            Check(!ImageAttachment.CanPreview(message), "An oversized attachment was queued for preview");
+            Console.WriteLine("PASS: Inline thumbnail layout and original download placement.");
         }
 
         private static void VerifyHistoryResize(DesktopWindow window, Button maximize)
@@ -260,21 +281,45 @@ namespace Tongwang
 
         private static void VerifyFloatingPixels()
         {
-            using (var icon = FloatingIcon.Render(false))
-            using (var unread = FloatingIcon.Render(true))
+            using (var icon = FloatingIcon.Render(""))
+            using (var unread = FloatingIcon.Render("3"))
+            using (var more = FloatingIcon.Render("12"))
+            using (var capped = FloatingIcon.Render("99+"))
             {
                 int center = icon.Width / 2;
                 Check(icon.GetPixel(0, 0).A == 0 && icon.GetPixel(center, icon.Height - 1).A == 0, "Shadow clipped at the window boundary");
-                int near = icon.GetPixel(center, 65).A, far = icon.GetPixel(center, 71).A;
+                int near = icon.GetPixel(center, 69).A, far = icon.GetPixel(center, 74).A;
                 Check(near > far && far > 0 && near < 128, "Missing translucent shadow below the face");
-                var rim = from x in Enumerable.Range(12, 28) from y in Enumerable.Range(7, 18)
+                var rim = from x in Enumerable.Range(10, 18) from y in Enumerable.Range(7, 19)
                           let alpha = icon.GetPixel(x, y).A where alpha > 128 && alpha < 240 select alpha;
                 Check(rim.Distinct().Count() >= 6, "The curved edge lost its antialiasing");
-                var dot = unread.GetPixel(59, 21);
-                Check(dot.R > dot.B && dot != icon.GetPixel(59, 21) && unread.GetPixel(center, center) == icon.GetPixel(center, center),
-                    "Unread indicator should be a separate dot over the same brand");
+                var paw = unread.GetPixel(51, 38);
+                Check(paw.R > paw.B && paw != icon.GetPixel(51, 38), "Unread artwork is missing its raised paw");
+                var countPixels = from x in Enumerable.Range(47, 16) from y in Enumerable.Range(19, 12) select new Point(x, y);
+                Check(countPixels.Count(p => unread.GetPixel(p.X, p.Y) != more.GetPixel(p.X, p.Y)) > 12, "The bubble did not redraw the updated number");
+                var plusPixels = countPixels.Where(p => p.X >= 59 && p.Y >= 23 && p.Y <= 28);
+                Check(countPixels.Count(p => capped.GetPixel(p.X, p.Y).R < 90) >= 10 && plusPixels.Count(p => capped.GetPixel(p.X, p.Y).R < 160) >= 4,
+                    "The capped unread count including the plus sign should fit the bubble");
             }
-            Console.WriteLine("PASS: smooth alpha rim, fading exterior shadow and unread dot.");
+            Console.WriteLine("PASS: smooth rounded edges, fading exterior shadow, raised paw and live unread count.");
+        }
+
+        private static void VerifyUnreadIcon(DesktopWindow window)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var update = typeof(DesktopWindow).GetMethod("SetTabUnread", flags);
+            var tray = (NotifyIcon)typeof(DesktopWindow).GetField("tray", flags).GetValue(window);
+            update.Invoke(window, new object[] { 3 });
+            var first = tray.Icon;
+            Check(first != window.Icon && tray.Text.Contains("3 条未读"), "The tray did not publish the unread design");
+            update.Invoke(window, new object[] { 12 });
+            Check(tray.Icon != first && tray.Text.Contains("12 条未读"), "The tray did not update an existing nonzero count");
+            update.Invoke(window, new object[] { 103 });
+            var capped = tray.Icon;
+            update.Invoke(window, new object[] { 108 });
+            Check(tray.Icon == capped && tray.Text.Contains("108 条未读"), "The capped icon and exact tooltip count should update independently");
+            update.Invoke(window, new object[] { 0 });
+            Check(tray.Icon == window.Icon, "Clearing unread messages did not restore the idle icon");
         }
 
         private static int HitTest(Form window, int x, int y)
@@ -283,31 +328,78 @@ namespace Tongwang
             return SendMessage(window.Handle, 0x0084, IntPtr.Zero, new IntPtr((point.Y << 16) | (point.X & 0xffff))).ToInt32();
         }
 
-        private static void VerifyOnlineFinder()
+        private static void VerifyConversationPicker()
         {
             var a = new Person { id = 1, name = "阿宁", ip = "192.0.2.11", online = true };
             var b = new Person { id = 2, name = "小陈", ip = "192.0.2.12", online = true };
             var offline = new Person { id = 3, name = "阿南", ip = "192.0.2.13", online = false };
-            using (var finder = new FindPersonDialog())
+            using (var dialog = new StartRoomDialog(null, new Room[0], "我"))
             {
-                var list = finder.Controls.OfType<ListBox>().Single();
-                var search = finder.Controls.OfType<TextBox>().Single();
-                finder.SetPeople(new[] { a, b, offline });
-                Check(list.Items.Count == 2 && list.Items.Contains(a) && list.Items.Contains(b), "Opening Find must list all online peers");
-                search.Text = "阿";
-                Check(list.Items.Count == 1 && finder.SelectedPerson.id == a.id, "Nickname search included an offline peer");
-                search.Text = ".12";
-                Check(list.Items.Count == 1 && finder.SelectedPerson.id == b.id, "IP filter selected the wrong person");
+                var list = dialog.Controls.OfType<Panel>().SelectMany(panel => panel.Controls.Cast<Control>())
+                    .OfType<ListBox>().Single(item => item.AccessibleName == "聊天对象");
+                var search = list.Parent.Controls.OfType<SearchBox>().Single();
+                var topic = list.Parent.Controls.OfType<ComboBox>().Single();
+                dialog.SetPeople(new[] { offline, a, b });
+                Check(list.Items.Count == 3 && list.Items[2] == offline, "Conversation picker should show online peers first");
+                search.Text = "小陈";
+                Check(list.Items.Count == 1 && dialog.PersonId == b.id, "Nickname search chose the wrong person");
+                search.Text = ".11";
+                Check(list.Items.Count == 1 && dialog.PersonId == a.id, "IP search chose the wrong person");
+                topic.Text = "文件";
+                dialog.SetPeople(new[] { a, b, new Person { id = 3, name = "阿南", ip = offline.ip, online = true } });
+                Check(dialog.PersonId == a.id && dialog.TopicName == "文件", "Presence refresh cleared the selected topic");
                 search.Clear();
-                Check(list.Items.Count == 2, "Clearing the filter did not restore online peers");
-                finder.SetPeople(new[] { a, offline });
-                Check(list.Items.Count == 1 && list.Items.Contains(a) && finder.SelectedPerson == null, "A departing peer silently redirected the selection");
-                finder.SetPeople(new[] { offline });
-                Check(list.Items.Count == 0 && !((Button)finder.AcceptButton).Enabled, "Empty online list allowed a chat");
-                finder.SetPeople(new[] { offline, b });
-                Check(list.Items.Count == 1 && finder.SelectedPerson.id == b.id, "A newly online peer did not appear");
+                dialog.SetPeople(new[] { b, offline });
+                Check(dialog.PersonId == 0 && !((Button)dialog.AcceptButton).Enabled, "A departing peer silently redirected a private conversation");
+                search.Text = "不存在";
+                Check(list.Items.Count == 0 && !((Button)dialog.AcceptButton).Enabled, "No search matches should disable starting a chat");
             }
-            Console.WriteLine("PASS: live online finder, nickname and IP filters, empty state and selection during presence changes.");
+            Console.WriteLine("PASS: combined conversation picker, nickname and IP search, and presence refresh.");
+        }
+
+        private static void VerifySidebarFolders(DesktopWindow window)
+        {
+            const BindingFlags privateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(DesktopWindow);
+            var list = (ListBox)type.GetField("navigation", privateInstance).GetValue(window);
+            var search = (SearchBox)type.GetField("search", privateInstance).GetValue(window);
+            var rebuild = type.GetMethod("RebuildNavigation", privateInstance);
+            var toggle = type.GetMethod("ToggleNavigationFolder", privateInstance);
+            var active = type.GetField("activeRoom", privateInstance);
+            var snapshot = new ChatState
+            {
+                me = new Person { id = 1, name = "我" },
+                people = new[]
+                {
+                    new Person { id = 2, name = "阿宁", ip = "192.0.2.11", online = true },
+                    new Person { id = 3, name = "小陈", ip = "192.0.2.12", online = true }
+                },
+                rooms = new[]
+                {
+                    new Room { id = 10, kind = "direct", name = "合同", members = new long[] { 1, 2 }, unread = 2 },
+                    new Room { id = 11, kind = "direct", name = "进度", members = new long[] { 1, 2 }, unread = 3 },
+                    new Room { id = 12, kind = "direct", name = "图片", members = new long[] { 1, 3 } },
+                    new Room { id = 13, kind = "group", name = "团队", members = new long[] { 1, 2, 3 } }
+                }
+            };
+            type.GetField("snapshot", privateInstance).SetValue(window, snapshot);
+            rebuild.Invoke(window, null);
+            Check(list.Items.Count == 3 && list.Items[0].ToString().Contains("192.0.2.11") &&
+                list.Items[2].ToString().Contains("群聊"), "Sidebar should start with IP folders and one group folder");
+            var folder = list.Items[0];
+            Check((int)folder.GetType().GetField("Unread", privateInstance).GetValue(folder) == 5,
+                "Folder unread count did not aggregate the conversations");
+            toggle.Invoke(window, new[] { folder });
+            Check(list.Items.Count == 5 && list.Items[1].ToString().Contains("合同") &&
+                list.Items[2].ToString().Contains("进度"), "Expanding an IP did not reveal its conversations");
+            search.Text = "合同";
+            Check(list.Items.Count == 2 && list.Items[0].ToString().Contains("192.0.2.11"), "Search did not retain the matching conversation's folder");
+            search.Clear();
+            active.SetValue(window, 10L);
+            toggle.Invoke(window, new[] { list.Items[0] });
+            rebuild.Invoke(window, null);
+            Check(list.Items.Count == 3 && (long)active.GetValue(window) == 10L, "Collapsing a folder changed the open conversation");
+            Console.WriteLine("PASS: IP folders, unread aggregation, filtering, and collapsed state on refresh.");
         }
 
         private static async Task VerifyChat(string python, string fixtureCode, string folder)
@@ -355,6 +447,20 @@ namespace Tongwang
                 Check(tracker.Observe(b.rooms, files).Length == 0, "Currently visible conversation should not alert");
                 await bob.DownloadAsync(attachment.id, received);
                 Check(File.ReadAllBytes(received).SequenceEqual(original), "Native download was different from upload");
+
+                string png = Path.Combine(folder, "preview.png");
+                using (var sample = new Bitmap(640, 320))
+                    sample.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+                await alice.UploadAsync(files, png);
+                var image = (await bob.StateAsync(files, 0, 0)).messages.Single(message => message.file_name == "preview.png");
+                using (var thumbnail = await ImageAttachment.LoadAsync(bob, image.id, ImageAttachment.ThumbnailSize, CancellationToken.None))
+                    Check(thumbnail.Size == new Size(300, 150), "PNG thumbnail did not preserve aspect ratio");
+                using (var preview = await ImageAttachment.LoadAsync(bob, image.id, ImageAttachment.ViewerSize, CancellationToken.None))
+                    Check(preview.Size == new Size(640, 320), "Opening the image showed the thumbnail instead of the larger preview");
+                await bob.DownloadAsync(image.id, received + ".png");
+                Check(File.ReadAllBytes(received + ".png").SequenceEqual(File.ReadAllBytes(png)), "Image download changed the original bytes");
+                Console.WriteLine("PASS: Received PNG thumbnail, full-size preview, and original image download.");
+
                 await bob.DeleteAsync(work);
                 b = await bob.StateAsync(0, 0, 0);
                 Check(!b.rooms.Any(room => room.id == work) && b.rooms.Any(room => room.id == files), "Delete affected a neighboring topic");

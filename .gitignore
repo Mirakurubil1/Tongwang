@@ -1,6 +1,6 @@
 /outputs/
-/tongwang/data/
-/tongwang-build-*/
+/bingliao/data/
+/bingliao-build-*/
 __pycache__/
 *.py[cod]
 .venv/

@@ -6,7 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace Tongwang
+namespace Bingliao
 {
     internal static class FloatingPlacement
     {
@@ -36,7 +36,6 @@ namespace Tongwang
         private readonly Label roomCaption = Theme.Label("", true);
         private readonly Label placeholder = Theme.Label("正在加入局域网。", true);
         private readonly Label operationNote = Theme.Label("", true);
-        private readonly Button findButton = Theme.Button("找人");
         private readonly Button startButton = Theme.Button("＋ 发起会话", true);
         private readonly ToolStripMenuItem deleteButton = new ToolStripMenuItem("删除本地会话");
         private readonly ToolStripMenuItem topicButton = new ToolStripMenuItem("打开或新建话题");
@@ -82,12 +81,16 @@ namespace Tongwang
         private bool selecting;
         private bool resizingMessages;
         private int fittedMessageWidth;
+        private int thumbnailRequests;
         private int modalDepth;
         private int hoverTicks;
         private DateTime keepOpenUntil;
         private long notificationRoom;
         private string tabUnread = "";
+        private Icon unreadTrayIcon;
         private string navKey;
+        private long roomToReveal;
+        private readonly HashSet<string> expandedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly Font captionFont;
         private readonly Font titleFont;
 
@@ -136,7 +139,7 @@ namespace Tongwang
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            if (!expanded) FloatingIcon.Present(Handle, !String.IsNullOrEmpty(tabUnread));
+            if (!expanded) FloatingIcon.Present(Handle, tabUnread);
         }
 
         protected override void WndProc(ref Message message)
@@ -165,11 +168,15 @@ namespace Tongwang
         private void SetTabUnread(int count)
         {
             string text = count > 0 ? CountText(count) : "";
+            string description = count > 0 ? AppPaths.Product + " · " + count + " 条未读" : AppPaths.Product;
+            if (description != tray.Text) AccessibleName = tray.Text = description;
             if (text == tabUnread) return;
-            bool badgeChanged = (text.Length == 0) != (tabUnread.Length == 0);
+            var nextIcon = text.Length > 0 ? FloatingIcon.CreateTrayIcon(text) : null;
+            tray.Icon = nextIcon ?? Icon;
+            if (unreadTrayIcon != null) unreadTrayIcon.Dispose();
+            unreadTrayIcon = nextIcon;
             tabUnread = text;
-            AccessibleName = tray.Text = count > 0 ? AppPaths.Product + " · " + text + " 条未读" : AppPaths.Product;
-            if (badgeChanged && !expanded && IsHandleCreated) FloatingIcon.Present(Handle, count > 0);
+            if (!expanded && IsHandleCreated) FloatingIcon.Present(Handle, text);
         }
 
         private Control BrandMark()
@@ -185,14 +192,14 @@ namespace Tongwang
         private void MakeFrame()
         {
             var mark = BrandMark();
-            var brand = Theme.Label("同网");
+            var brand = Theme.Label("并聊");
             brand.Font = new Font(Font.FontFamily, 14f, FontStyle.Bold);
-            var header = new TableLayoutPanel { Dock = DockStyle.Top, Height = 54, ColumnCount = 7, RowCount = 1, BackColor = Color.White, Padding = new Padding(12, 0, 10, 0) };
+            var header = new TableLayoutPanel { Dock = DockStyle.Top, Height = 54, ColumnCount = 6, RowCount = 1, BackColor = Color.White, Padding = new Padding(12, 0, 10, 0) };
             header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 38));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 62));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach (var width in new[] { 64, 76, 64, 60 }) header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
+            foreach (var width in new[] { 76, 64, 60 }) header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
             header.Controls.Add(mark, 0, 0);
             header.Controls.Add(brand, 1, 0);
             header.Controls.Add(connection, 2, 0);
@@ -203,14 +210,12 @@ namespace Tongwang
                 using (var brush = new SolidBrush(online ? Color.FromArgb(59, 137, 93) : Theme.Muted))
                     e.Graphics.FillEllipse(brush, 2, (connection.Height - 7) / 2, 7, 7);
             };
-            header.Controls.Add(findButton, 3, 0);
-            header.Controls.Add(pinButton, 4, 0);
+            header.Controls.Add(pinButton, 3, 0);
             var fold = Theme.Button("收起");
-            header.Controls.Add(maximizeButton, 5, 0);
-            header.Controls.Add(fold, 6, 0);
+            header.Controls.Add(maximizeButton, 4, 0);
+            header.Controls.Add(fold, 5, 0);
             foreach (Control item in header.Controls) item.Dock = DockStyle.Fill;
-            foreach (var item in new[] { findButton, pinButton, maximizeButton, fold }) item.Margin = new Padding(3, 11, 3, 11);
-            findButton.ForeColor = Theme.Accent;
+            foreach (var item in new[] { pinButton, maximizeButton, fold }) item.Margin = new Padding(3, 11, 3, 11);
             foreach (Control handle in new Control[] { header, mark, brand, connection })
             {
                 EnableDrag(handle);
@@ -251,14 +256,14 @@ namespace Tongwang
             var searchField = new InputSurface(true) { Dock = DockStyle.Fill, Padding = new Padding(28, 6, 8, 0), Margin = new Padding(3, 4, 3, 7) };
             search.Dock = DockStyle.Top;
             search.BackColor = Theme.Canvas;
-            search.SetHint("搜索会话");
+            search.SetHint("搜索 IP 或会话");
             searchField.Controls.Add(search);
             searchField.Click += delegate { search.Focus(); };
             sidebar.Controls.Add(searchField, 0, 2);
             var list = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
             navigation.Dock = DockStyle.Fill;
             navigation.Margin = Padding.Empty;
-            navigation.AccessibleName = "会话列表";
+            navigation.AccessibleName = "按 IP 分组的会话列表";
             navEmpty.Dock = DockStyle.Fill;
             navEmpty.TextAlign = ContentAlignment.MiddleCenter;
             list.Controls.Add(navigation);
@@ -375,7 +380,7 @@ namespace Tongwang
             aiReference.Font = new Font("Consolas", 9f);
             aiDetails.Controls.Add(aiReference, 1, 1);
             aiDetails.SetColumnSpan(aiReference, 3);
-            var hint = Theme.Label("复制标识后，粘贴到装有同网 Skill 的本地 AI 对话。", true);
+            var hint = Theme.Label("复制标识后，粘贴到装有并聊 Skill 的本地 AI 对话。", true);
             hint.Font = captionFont;
             aiDetails.Controls.Add(hint, 0, 2);
             aiDetails.SetColumnSpan(hint, 4);
@@ -398,7 +403,7 @@ namespace Tongwang
         private void MakeTray()
         {
             tray.Icon = Icon;
-            tray.Text = "同网";
+            tray.Text = "并聊";
             tray.ContextMenuStrip = trayMenu;
             trayMenu.Items.Add("打开会话", null, delegate { Expand(true); });
             trayMenu.Items.Add(trayPin);
@@ -406,8 +411,11 @@ namespace Tongwang
             trayMenu.Items.Add("自动加入局域网", null, async delegate { Expand(true); await ConnectLocalAsync(false); });
             trayMenu.Items.Add(connectButton);
             trayMenu.Items.Add("旧版主机连接", null, async delegate { Expand(true); await ChangeConnectionAsync(); });
+#if PORTABLE
+            UseUpdates();
+#endif
             trayMenu.Items.Add(new ToolStripSeparator());
-            trayMenu.Items.Add("退出同网", null, delegate { Close(); });
+            trayMenu.Items.Add("退出并聊", null, delegate { Close(); });
             tray.DoubleClick += delegate { Expand(true); };
             tray.BalloonTipClicked += delegate
             {
@@ -427,7 +435,7 @@ namespace Tongwang
                 await ConnectLocalAsync(false);
             };
             ResizeBegin += delegate { sizingWindow = true; };
-            ResizeEnd += delegate { sizingWindow = false; hoverTicks = 0; FitMessageCards(); };
+            ResizeEnd += delegate { sizingWindow = false; hoverTicks = 0; FitMessageCards(); QueueImagePreviews(); };
             SizeChanged += delegate { maximizeButton.Text = WindowState == FormWindowState.Maximized ? "还原" : "最大化"; };
             connectButton.Click += async delegate { await ConnectLocalAsync(true); };
             copyRoom.Click += delegate { if (SelectedRoom != null) CopyText(SelectedRoom.ai_ref, "会话识别信息已复制，可粘贴给 AI。"); };
@@ -435,15 +443,14 @@ namespace Tongwang
             roomMore.Click += delegate { roomMenu.Show(roomMore, new Point(0, roomMore.Height)); };
             skillButton.Click += delegate
             {
-                using (var picker = new SaveFileDialog { Title = "下载同网 AI Skill", FileName = "tongwang-skill.zip", Filter = "Skill 压缩包|*.zip" })
+                using (var picker = new SaveFileDialog { Title = "下载并聊 AI Skill", FileName = "bingliao-skill.zip", Filter = "Skill 压缩包|*.zip" })
                 {
                     if (OpenDialog(() => picker.ShowDialog(this)) != DialogResult.OK) return;
-                    try { File.Copy(Path.Combine(node.Root, "tongwang-skill.zip"), picker.FileName, true); ShowNote("Skill 已保存。"); }
+                    try { File.Copy(Path.Combine(node.Root, "bingliao-skill.zip"), picker.FileName, true); ShowNote("Skill 已保存。"); }
                     catch (Exception error) { ShowNote(error.Message, true); }
                 }
             };
             pinButton.Click += delegate { SetPinned(!pinned); };
-            findButton.Click += async delegate { await FindPersonAsync(); };
             startButton.Click += async delegate { await StartRoomAsync(null); };
             topicButton.Click += async delegate { await StartRoomAsync(Peer(SelectedRoom)); };
             deleteButton.Click += async delegate { await DeleteRoomAsync(); };
@@ -454,7 +461,21 @@ namespace Tongwang
             navigation.DrawItem += DrawNavigation;
             navigation.SelectedIndexChanged += delegate
             {
-                if (!selecting && navigation.SelectedItem is NavItem) SelectRoom(((NavItem)navigation.SelectedItem).Id, false);
+                var item = navigation.SelectedItem as NavItem;
+                if (!selecting && item != null && !item.IsFolder) SelectRoom(item.Id, false);
+            };
+            navigation.MouseClick += delegate(object sender, MouseEventArgs e)
+            {
+                int index = navigation.IndexFromPoint(e.Location);
+                if (e.Button == MouseButtons.Left && index >= 0)
+                    ToggleNavigationFolder((NavItem)navigation.Items[index]);
+            };
+            navigation.KeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                var item = navigation.SelectedItem as NavItem;
+                if (item == null || !item.IsFolder || (e.KeyCode != Keys.Enter && e.KeyCode != Keys.Space)) return;
+                e.SuppressKeyPress = true;
+                ToggleNavigationFolder(item);
             };
             draft.TextChanged += delegate { DraftChanged(); };
             draft.KeyDown += async delegate(object sender, KeyEventArgs args)
@@ -471,15 +492,17 @@ namespace Tongwang
                 Collapse();
                 args.SuppressKeyPress = true;
             };
-            messageResizeTimer.Tick += delegate { FitMessageCards(); };
+            messageResizeTimer.Tick += delegate { FitMessageCards(); QueueImagePreviews(); };
             timeline.Resize += delegate
             {
-                if (!expanded || !frame.Visible || MessageWidth == fittedMessageWidth) return;
+                if (!expanded || !frame.Visible) return;
+                if (MessageWidth == fittedMessageWidth) { QueueImagePreviews(); return; }
                 messageResizeTimer.Stop();
                 messageResizeTimer.Interval = sizingWindow ? 80 : 1;
                 messageResizeTimer.Start();
             };
-            timeline.Scroll += delegate { TryMarkRead(); };
+            timeline.Scroll += delegate { TryMarkRead(); QueueImagePreviews(); };
+            timeline.MouseWheel += delegate { QueueImagePreviews(); };
             Activated += delegate { TryMarkRead(); };
         }
 
@@ -520,6 +543,7 @@ namespace Tongwang
                 Activate();
             }
             TryMarkRead();
+            QueueImagePreviews();
         }
 
         internal void Collapse()
@@ -536,7 +560,7 @@ namespace Tongwang
             UpdateStyles();
             SetTabInteraction();
             Bounds = FloatingPlacement.Clamp(resting, Screen.FromRectangle(resting).WorkingArea);
-            FloatingIcon.Present(Handle, tabUnread.Length > 0);
+            FloatingIcon.Present(Handle, tabUnread);
         }
 
         private void EnableDrag(Control handle)
@@ -589,27 +613,70 @@ namespace Tongwang
             WindowState = FormWindowState.Maximized;
         }
 
+        private string RoomFolder(Room room)
+        {
+            if (room.kind == "group") return "群聊";
+            var person = Peer(room);
+            string address = person == null ? null : LanAddress.Display(person.ip, InviteAddress);
+            return String.IsNullOrWhiteSpace(address) ? "未知 IP" : address.Trim();
+        }
+
+        private void ToggleNavigationFolder(NavItem item)
+        {
+            if (!item.IsFolder) return;
+            if (!expandedFolders.Add(item.Title)) expandedFolders.Remove(item.Title);
+            RebuildNavigation();
+        }
+
         private void RebuildNavigation()
         {
+            var rooms = Rooms;
+            var reveal = roomToReveal == 0 ? null : rooms.FirstOrDefault(room => room.id == roomToReveal);
+            if (reveal != null)
+            {
+                expandedFolders.Add(RoomFolder(reveal));
+                roomToReveal = 0;
+            }
+
             string query = search.Text.Trim();
-            var rows = Rooms.Select(room => new NavItem(room.id, DisplayRoom(room), PreviewRoom(room), room.unread));
-            var filtered = rows.Where(row => (row.Title + " " + row.Detail).IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0).ToArray();
-            var key = activeRoom + "|" + String.Join("\x1e", filtered.Select(item => item.Key));
+            var rows = new List<NavItem>();
+            foreach (var folder in rooms.GroupBy(RoomFolder, StringComparer.OrdinalIgnoreCase))
+            {
+                bool folderMatches = folder.Key.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0;
+                var matches = folder.Select(room => new NavItem(room.id, DisplayRoom(room), PreviewRoom(room), room.unread))
+                    .Where(item => folderMatches || (item.Title + " " + item.Detail).IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0)
+                    .ToArray();
+                if (matches.Length == 0) continue;
+
+                bool open = expandedFolders.Contains(folder.Key);
+                var names = folder.Select(Peer).Where(person => person != null)
+                    .Select(person => person.name).Where(name => !String.IsNullOrWhiteSpace(name))
+                    .Distinct(StringComparer.CurrentCultureIgnoreCase).ToArray();
+                string detail = matches.Length + " 个会话";
+                if (names.Length > 0) detail += " · " + String.Join("、", names);
+                rows.Add(new NavItem(0, folder.Key, detail, matches.Sum(item => item.Unread), open));
+                if (open) rows.AddRange(matches);
+            }
+
+            var key = activeRoom + "|" + String.Join("\x1e", rows.Select(item => item.Key));
             navEmpty.Text = query.Length > 0 ? "没有匹配的会话" : "点击「发起会话」开始聊天";
-            navEmpty.Visible = filtered.Length == 0;
+            navEmpty.Visible = rows.Count == 0;
             if (navEmpty.Visible) navEmpty.BringToFront();
-            if (key == navKey) return;
+            if (key == navKey && reveal == null) return;
             navKey = key;
-            selecting = true;
+
+            var selected = navigation.SelectedItem as NavItem;
             int priorTop = navigation.Items.Count > 0 ? navigation.TopIndex : 0;
+            selecting = true;
             navigation.BeginUpdate();
             try
             {
                 navigation.Items.Clear();
-                navigation.Items.AddRange(filtered);
-                int index = Array.FindIndex(filtered, item => item.Id == activeRoom);
+                navigation.Items.AddRange(rows.ToArray());
+                int index = reveal != null || selected == null ? -1 : rows.FindIndex(item => item.Identity == selected.Identity);
+                if (index < 0 && activeRoom > 0) index = rows.FindIndex(item => item.Id == activeRoom);
                 if (index >= 0) navigation.SelectedIndex = index;
-                if (filtered.Length > 0) navigation.TopIndex = Math.Min(priorTop, filtered.Length - 1);
+                if (rows.Count > 0 && reveal == null) navigation.TopIndex = Math.Min(priorTop, rows.Count - 1);
             }
             finally { navigation.EndUpdate(); selecting = false; }
         }
@@ -619,26 +686,41 @@ namespace Tongwang
             if (args.Index < 0 || args.Index >= navigation.Items.Count) return;
             var item = (NavItem)navigation.Items[args.Index];
             var box = args.Bounds;
-            bool chosen = (args.State & DrawItemState.Selected) != 0;
+            bool chosen = item.IsFolder ? (args.State & DrawItemState.Selected) != 0 : item.Id == activeRoom;
             args.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             args.Graphics.FillRectangle(Brushes.White, box);
-            if (chosen) using (var shape = Theme.Rounded(new Rectangle(box.X + 1, box.Y + 2, box.Width - 2, box.Height - 4), 8))
+            int indent = item.IsFolder ? 0 : 14;
+            if (chosen) using (var shape = Theme.Rounded(new Rectangle(box.X + 1 + indent, box.Y + 2, box.Width - 2 - indent, box.Height - 4), 8))
             using (var fill = new SolidBrush(Theme.Pale)) args.Graphics.FillPath(fill, shape);
-            int x = box.X + 12, y = box.Y + 16;
-            using (var icon = new GraphicsPath())
-            using (var pen = new Pen(chosen ? Theme.Accent : Theme.Muted, 1.6f))
+            int x = box.X + 12 + indent, y = box.Y + 16;
+            if (item.IsFolder)
             {
-                icon.AddArc(x, y, 8, 8, 180, 90);
-                icon.AddArc(x + 11, y, 8, 8, 270, 90);
-                icon.AddArc(x + 11, y + 6, 8, 8, 0, 90);
-                icon.AddLine(x + 8, y + 14, x + 4, y + 17);
-                icon.AddLine(x + 4, y + 17, x + 4, y + 14);
-                icon.AddArc(x, y + 6, 8, 8, 90, 90);
-                icon.CloseFigure();
-                pen.LineJoin = LineJoin.Round;
-                args.Graphics.DrawPath(pen, icon);
+                using (var pen = new Pen(Theme.Accent, 1.7f))
+                {
+                    pen.LineJoin = LineJoin.Round;
+                    var arrow = item.Expanded
+                        ? new[] { new Point(x + 2, y + 7), new Point(x + 7, y + 12), new Point(x + 12, y + 7) }
+                        : new[] { new Point(x + 5, y + 5), new Point(x + 10, y + 10), new Point(x + 5, y + 15) };
+                    args.Graphics.DrawLines(pen, arrow);
+                }
             }
-            var bounds = new Rectangle(box.X + 39, box.Y + 7, Math.Max(48, box.Width - (item.Unread > 0 ? 75 : 44)), 21);
+            else
+            {
+                using (var icon = new GraphicsPath())
+                using (var pen = new Pen(chosen ? Theme.Accent : Theme.Muted, 1.6f))
+                {
+                    icon.AddArc(x, y, 8, 8, 180, 90);
+                    icon.AddArc(x + 11, y, 8, 8, 270, 90);
+                    icon.AddArc(x + 11, y + 6, 8, 8, 0, 90);
+                    icon.AddLine(x + 8, y + 14, x + 4, y + 17);
+                    icon.AddLine(x + 4, y + 17, x + 4, y + 14);
+                    icon.AddArc(x, y + 6, 8, 8, 90, 90);
+                    icon.CloseFigure();
+                    pen.LineJoin = LineJoin.Round;
+                    args.Graphics.DrawPath(pen, icon);
+                }
+            }
+            var bounds = new Rectangle(box.X + 39 + indent, box.Y + 7, Math.Max(48, box.Width - indent - (item.Unread > 0 ? 75 : 44)), 21);
             TextRenderer.DrawText(args.Graphics, item.Title, titleFont, bounds, Theme.Ink, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter);
             bounds.Y += 21;
             TextRenderer.DrawText(args.Graphics, item.Detail, captionFont, bounds, Theme.Muted, TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter);
@@ -672,6 +754,45 @@ namespace Tongwang
             finally { timeline.ResumeLayout(); resizingMessages = false; }
         }
 
+        private void QueueImagePreviews()
+        {
+            if (!expanded || !healthy || api == null || !timeline.Visible || thumbnailRequests >= 2) return;
+            var visible = timeline.ClientRectangle;
+            foreach (var card in timeline.Controls.OfType<MessageCard>()
+                .Where(card => card.NeedsPreview && card.Bounds.IntersectsWith(visible)).Take(2 - thumbnailRequests).ToArray())
+                LoadImageThumbnail(card, api);
+        }
+
+        private async void LoadImageThumbnail(MessageCard card, ChatApi current)
+        {
+            card.BeginPreview();
+            thumbnailRequests++;
+            Bitmap bitmap = null;
+            using (var cancellation = new System.Threading.CancellationTokenSource())
+            {
+                EventHandler cancel = delegate { cancellation.Cancel(); };
+                card.Disposed += cancel;
+                try
+                {
+                    bitmap = await ImageAttachment.LoadAsync(current, card.MessageId, ImageAttachment.ThumbnailSize, cancellation.Token);
+                    if (IsDisposed || card.IsDisposed || api != current) return;
+                    bool follow = NearBottom();
+                    card.SetPreview(bitmap);
+                    bitmap = null;
+                    card.Fit(card.Width);
+                    if (follow) ScrollBottom();
+                }
+                catch (Exception) { /* Keep the download button usable if preview fails. */ }
+                finally
+                {
+                    card.Disposed -= cancel;
+                    if (bitmap != null) bitmap.Dispose();
+                    thumbnailRequests--;
+                    if (!IsDisposed) QueueImagePreviews();
+                }
+            }
+        }
+
         private void ShowMessages(bool append, int added)
         {
             bool follow = !append || NearBottom();
@@ -691,6 +812,7 @@ namespace Tongwang
                 {
                     var card = new MessageCard(message, message.sender_id == (snapshot == null ? 0 : snapshot.me.id), Font, captionFont);
                     if (!String.IsNullOrEmpty(message.file_name)) card.FileClicked += async delegate { await DownloadAsync(message); };
+                    if (card.NeedsPreview) card.ImageClicked += async delegate { await OpenImageAsync(message); };
                     card.CopyClicked += delegate { CopyText(message.body, "消息已复制。"); };
                     timeline.Controls.Add(card);
                 }
@@ -703,6 +825,7 @@ namespace Tongwang
             fittedMessageWidth = 0;
             FitMessageCards();
             if (follow) ScrollBottom();
+            QueueImagePreviews();
         }
 
         private bool NearBottom()
@@ -737,18 +860,22 @@ namespace Tongwang
             if (fresh.Length == 0) return;
             notificationRoom = fresh[0].id;
             string heading = fresh.Length > 1 ? fresh.Length + " 个会话有新消息" : DisplayRoom(fresh[0]);
-            tray.ShowBalloonTip(4500, "同网 · 新消息", heading, ToolTipIcon.None);
+            tray.ShowBalloonTip(4500, "并聊 · 新消息", heading, ToolTipIcon.None);
         }
 
         private static string CountText(int value) { return value > 99 ? "99+" : value.ToString(); }
 
         protected override void OnFormClosed(FormClosedEventArgs args)
         {
+#if PORTABLE
+            StopUpdates();
+#endif
             hoverTimer.Dispose();
             messageResizeTimer.Dispose();
             pollTimer.Dispose();
             tray.Visible = false;
             tray.Dispose();
+            if (unreadTrayIcon != null) unreadTrayIcon.Dispose();
             trayMenu.Dispose();
             roomMenu.Dispose();
             tooltip.Dispose();
@@ -763,9 +890,21 @@ namespace Tongwang
             internal readonly long Id;
             internal readonly string Title, Detail;
             internal readonly int Unread;
-            internal NavItem(long id, string title, string detail, int unread) { Id = id; Title = title; Detail = detail; Unread = unread; }
-            internal string Key { get { return Id + ":" + Title + ":" + Detail + ":" + Unread; } }
-            public override string ToString() { return Title + " " + Detail; }
+            internal readonly bool Expanded;
+
+            internal NavItem(long id, string title, string detail, int unread, bool expanded = false)
+            {
+                Id = id; Title = title; Detail = detail; Unread = unread; Expanded = expanded;
+            }
+
+            internal bool IsFolder { get { return Id == 0; } }
+            internal string Identity { get { return IsFolder ? "folder:" + Title : "room:" + Id; } }
+            internal string Key { get { return Identity + ":" + Title + ":" + Detail + ":" + Unread + ":" + Expanded; } }
+
+            public override string ToString()
+            {
+                return (IsFolder ? (Expanded ? "已展开 " : "已折叠 ") : "") + Title + " " + Detail;
+            }
         }
     }
 
@@ -841,14 +980,20 @@ namespace Tongwang
         private readonly Control senderAvatar;
         private readonly Control bubble;
         private readonly MarkdownBody body;
+        private readonly PictureBox thumbnail;
         private readonly bool own;
         private readonly ContextMenuStrip context;
+        private bool previewRequested;
+        internal readonly long MessageId;
+        internal bool NeedsPreview { get { return thumbnail != null && !previewRequested; } }
         internal event EventHandler FileClicked;
+        internal event EventHandler ImageClicked;
         internal event EventHandler CopyClicked;
 
         internal MessageCard(ChatMessage message, bool own, Font bodyFont, Font detailFont)
         {
             this.own = own;
+            MessageId = message.id;
             Margin = new Padding(4, 2, 4, 7);
             sender = Theme.Label((own ? "你" : message.sender) + "  " + DateTimeOffset.FromUnixTimeSeconds(message.created_at).LocalDateTime.ToString("MM-dd HH:mm"), true);
             sender.Font = detailFont;
@@ -865,6 +1010,13 @@ namespace Tongwang
                 file.AutoEllipsis = true;
                 file.Click += delegate { if (FileClicked != null) FileClicked(this, EventArgs.Empty); };
                 bubble = file;
+                if (ImageAttachment.CanPreview(message))
+                {
+                    thumbnail = new PictureBox { SizeMode = PictureBoxSizeMode.Zoom, Visible = false,
+                        Cursor = Cursors.Hand, AccessibleName = "查看图片 " + message.file_name };
+                    thumbnail.Click += delegate { if (ImageClicked != null) ImageClicked(this, EventArgs.Empty); };
+                    Controls.Add(thumbnail);
+                }
             }
             else
             {
@@ -878,6 +1030,16 @@ namespace Tongwang
             }
             Controls.Add(sender);
             Controls.Add(bubble);
+        }
+
+        internal void BeginPreview() { previewRequested = true; }
+
+        internal void SetPreview(Bitmap image)
+        {
+            var previous = thumbnail.Image;
+            thumbnail.Image = image;
+            thumbnail.Visible = true;
+            if (previous != null) previous.Dispose();
         }
 
         internal void Fit(int width)
@@ -898,12 +1060,21 @@ namespace Tongwang
                 bubbleHeight = 37;
             }
             int x = own ? width - bubbleWidth - 2 : left;
-            Size = new Size(width, bubbleHeight + 23);
+            int bubbleTop = 22;
+            int contentWidth = bubbleWidth;
+            if (thumbnail != null && thumbnail.Image != null)
+            {
+                var size = ImageAttachment.Fit(thumbnail.Image.Size, new Size(max, ImageAttachment.ThumbnailSize.Height));
+                thumbnail.SetBounds(own ? width - size.Width - 2 : left, bubbleTop, size.Width, size.Height);
+                bubbleTop += size.Height + 6;
+                contentWidth = Math.Max(contentWidth, size.Width);
+            }
+            Size = new Size(width, bubbleTop + bubbleHeight + 1);
             if (senderAvatar != null) senderAvatar.SetBounds(2, 6, 29, 29);
-            var captionWidth = Math.Min(width - left, Math.Max(170, bubbleWidth));
+            var captionWidth = Math.Min(width - left, Math.Max(170, contentWidth));
             sender.TextAlign = own ? ContentAlignment.MiddleRight : ContentAlignment.MiddleLeft;
             sender.SetBounds(own ? width - captionWidth - 2 : left, 0, captionWidth, 21);
-            bubble.SetBounds(x, 22, bubbleWidth, bubbleHeight);
+            bubble.SetBounds(x, bubbleTop, bubbleWidth, bubbleHeight);
         }
 
         private sealed class BubbleSurface : Panel
@@ -934,6 +1105,12 @@ namespace Tongwang
         protected override void Dispose(bool disposing)
         {
             if (disposing && context != null) context.Dispose();
+            if (disposing && thumbnail != null && thumbnail.Image != null)
+            {
+                var image = thumbnail.Image;
+                thumbnail.Image = null;
+                image.Dispose();
+            }
             base.Dispose(disposing);
         }
     }

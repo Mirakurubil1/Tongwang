@@ -5,7 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace Tongwang
+namespace Bingliao
 {
     internal static class Theme
     {
@@ -104,7 +104,7 @@ namespace Tongwang
         private readonly TextBox field = new TextBox { MaxLength = 24 };
         internal string Nickname { get { return field.Text.Trim(); } }
 
-        internal NicknameDialog(string previous) : base("设置同网昵称", 340, 142)
+        internal NicknameDialog(string previous) : base("设置并聊昵称", 340, 142)
         {
             Add(Theme.Label("同事可以通过这个昵称找到你。"), 18, 10, 304, 28);
             field.Text = previous ?? "";
@@ -228,41 +228,117 @@ namespace Tongwang
         }
     }
 
-    internal sealed class FindPersonDialog : PeopleDialog
+    internal sealed class StartRoomDialog : PeopleDialog
     {
+        private readonly Button directTab = Theme.Button("私聊");
+        private readonly Button groupTab = Theme.Button("群聊");
+        private readonly Panel direct = new Panel();
+        private readonly Panel group = new Panel();
+        private const int DirectHeight = 390;
+        private readonly SearchBox recipientQuery = new SearchBox();
+        private readonly ListBox recipient = new ListBox { IntegralHeight = false, BorderStyle = BorderStyle.None, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 48 };
+        private readonly Label recipientEmpty = Theme.Label("", true);
+        private readonly ComboBox topic = new ComboBox { MaxLength = 36 };
+        private readonly TextBox groupTitle = new TextBox { MaxLength = 36 };
         private readonly SearchBox query = new SearchBox();
-        private readonly ListBox matches = new ListBox { IntegralHeight = false, BorderStyle = BorderStyle.None, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 48 };
-        private readonly Label hint = Theme.Label("", true);
-        private readonly Button start = Theme.Button("发起私聊", true);
-        internal Person SelectedPerson { get { return matches.SelectedItem as Person; } }
+        private readonly CheckedListBox results = new CheckedListBox { CheckOnClick = true, IntegralHeight = false, BorderStyle = BorderStyle.None };
+        private readonly FlowLayoutPanel chips = new FlowLayoutPanel { AutoScroll = true, WrapContents = true };
+        private readonly Label memberNote = Theme.Label("", true);
+        private readonly Label directHint = Theme.Label("", true);
+        private readonly Button submit = Theme.Button("打开私聊", true);
+        private readonly HashSet<long> selected = new HashSet<long>();
+        private readonly Room[] rooms;
+        private readonly string myName;
+        private long initialId;
+        private bool updating;
+        internal bool IsGroup { get; private set; }
+        internal long PersonId { get { var p = recipient.SelectedItem as Person; return p == null ? 0 : p.id; } }
+        internal string TopicName { get { return topic.Text.Trim(); } }
+        internal string GroupName { get { return groupTitle.Text.Trim(); } }
+        internal long[] MemberIds { get { return selected.ToArray(); } }
 
-        internal FindPersonDialog() : base("找人", 424, 376)
+        internal StartRoomDialog(Person person, Room[] rooms, string myName) : base("发起会话", 436, DirectHeight)
         {
-            Add(Theme.Label("局域网在线人员"), 20, 14, 384, 24);
-            query.SetHint("按昵称或 IP 筛选");
-            query.AccessibleName = "按昵称或 IP 筛选";
-            Add(query, 20, 43, 384, 29);
-            matches.AccessibleName = "局域网在线人员";
-            FormatPeople(matches);
-            matches.DrawItem += DrawPerson;
-            Add(matches, 20, 82, 384, 240);
-            hint.TextAlign = ContentAlignment.MiddleCenter;
-            Add(hint, 20, 82, 384, 240);
-            AddCancel(219, 330);
-            Add(start, 302, 330, 102, 32);
-            start.DialogResult = DialogResult.OK;
-            AcceptButton = start;
-            query.TextChanged += delegate { RefreshMatches(true); };
-            matches.SelectedIndexChanged += delegate { start.Enabled = SelectedPerson != null; };
-            matches.DoubleClick += delegate { if (start.Enabled) start.PerformClick(); };
-            Shown += delegate { query.Focus(); };
-            PeopleChanged();
+            initialId = person == null ? 0 : person.id;
+            this.rooms = rooms;
+            this.myName = myName;
+            Add(directTab, 20, 18, 196, 34);
+            Add(groupTab, 220, 18, 196, 34);
+            Add(direct, 20, 65, 396, 260);
+            Add(group, 20, 65, 396, 298);
+            Place(direct, Theme.Label("聊天对象"), 0, 0, 396, 23);
+            recipientQuery.SetHint("按昵称或 IP 搜索");
+            recipientQuery.AccessibleName = "按昵称或 IP 搜索聊天对象";
+            Place(direct, recipientQuery, 0, 27, 396, 28);
+            recipient.AccessibleName = "聊天对象";
+            FormatPeople(recipient);
+            recipient.DrawItem += DrawRecipient;
+            Place(direct, recipient, 0, 61, 396, 103);
+            recipientEmpty.TextAlign = ContentAlignment.MiddleCenter;
+            Place(direct, recipientEmpty, 0, 61, 396, 103);
+            Place(direct, Theme.Label("话题名称（选填）"), 0, 171, 396, 24);
+            topic.AccessibleName = "话题名称";
+            Place(direct, topic, 0, 200, 396, 30);
+            Place(direct, directHint, 0, 235, 396, 24);
+            Place(group, Theme.Label("群聊名称"), 0, 0, 396, 23);
+            groupTitle.AccessibleName = "群聊名称";
+            Place(group, groupTitle, 0, 28, 396, 30);
+            Place(group, Theme.Label("添加成员"), 0, 65, 396, 24);
+            query.SetHint("按昵称或 IP 搜索成员");
+            Place(group, query, 0, 96, 396, 28);
+            results.AccessibleName = "匹配成员";
+            FormatPeople(results);
+            Place(group, results, 0, 129, 396, 70);
+            chips.AccessibleName = "已选成员";
+            Place(group, chips, 0, 130, 396, 43);
+            Place(group, memberNote, 0, 178, 396, 26);
+
+            var footer = new Panel { Dock = DockStyle.Bottom, Height = 56, BackColor = Color.White };
+            var cancel = Theme.Button("取消");
+            cancel.DialogResult = DialogResult.Cancel;
+            CancelButton = cancel;
+            Place(footer, cancel, 221, 8, 75, 33);
+            Place(footer, submit, 306, 8, 110, 33);
+            Controls.Add(footer);
+            footer.BringToFront();
+            submit.DialogResult = DialogResult.OK;
+            AcceptButton = submit;
+            directTab.Click += delegate { SetMode(false); };
+            groupTab.Click += delegate { SetMode(true); };
+            recipient.SelectedIndexChanged += delegate { if (!updating) { UpdateTopics(); UpdateSubmit(); } };
+            recipientQuery.TextChanged += delegate { RefreshRecipients(true); };
+            groupTitle.TextChanged += delegate { UpdateSubmit(); };
+            query.TextChanged += delegate { RefreshResults(); };
+            results.ItemCheck += ToggleMember;
+            RefreshRecipients(false);
+            SetMode(false);
+            Shown += delegate { if (PersonId == 0) recipientQuery.Focus(); else topic.Focus(); };
         }
 
-        private void DrawPerson(object sender, DrawItemEventArgs e)
+        private static void Place(Control parent, Control control, int x, int y, int width, int height)
         {
-            if (e.Index < 0 || e.Index >= matches.Items.Count) return;
-            var person = (Person)matches.Items[e.Index];
+            control.SetBounds(x, y, width, height);
+            parent.Controls.Add(control);
+        }
+
+        private void SetMode(bool groupMode)
+        {
+            IsGroup = groupMode;
+            direct.Visible = !groupMode;
+            group.Visible = groupMode;
+            directTab.BackColor = groupMode ? Color.White : Theme.Action;
+            groupTab.BackColor = groupMode ? Theme.Action : Color.White;
+            submit.Text = groupMode ? "创建群聊" : "打开私聊";
+            RefreshResults();
+            UpdateSubmit();
+            if (groupMode) groupTitle.Focus();
+            else recipientQuery.Focus();
+        }
+
+        private void DrawRecipient(object sender, DrawItemEventArgs e)
+        {
+            if (e.Index < 0 || e.Index >= recipient.Items.Count) return;
+            var person = (Person)recipient.Items[e.Index];
             var box = e.Bounds;
             bool chosen = (e.State & DrawItemState.Selected) != 0;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -288,145 +364,38 @@ namespace Tongwang
 
         protected override void PeopleChanged()
         {
-            RefreshMatches(false);
-        }
-
-        private void RefreshMatches(bool filterChanged)
-        {
-            string filter = query.Text.Trim();
-            var people = Known.Where(p => p.online && Matches(p, filter)).ToArray();
-            var selected = SelectedPerson;
-            int index = Array.FindIndex(people, p => selected != null && p.id == selected.id);
-            if (index < 0 && people.Length > 0 && (filterChanged || matches.Items.Count == 0)) index = 0;
-            int top = matches.Items.Count == 0 ? 0 : matches.TopIndex;
-            matches.BeginUpdate();
-            try
-            {
-                matches.Items.Clear();
-                matches.Items.AddRange(people);
-                matches.SelectedIndex = index;
-                if (!filterChanged && people.Length > 0) matches.TopIndex = Math.Min(Math.Max(0, top), people.Length - 1);
-            }
-            finally { matches.EndUpdate(); }
-            hint.Text = filter.Length == 0 ? "当前局域网没有其他人在线。" : "没有匹配的在线人员。";
-            hint.Visible = people.Length == 0;
-            matches.Visible = people.Length > 0;
-            start.Enabled = SelectedPerson != null;
-        }
-    }
-
-    internal sealed class StartRoomDialog : PeopleDialog
-    {
-        private readonly Button directTab = Theme.Button("私聊");
-        private readonly Button groupTab = Theme.Button("群聊");
-        private readonly Panel direct = new Panel();
-        private readonly Panel group = new Panel();
-        private readonly ComboBox recipient = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
-        private readonly ComboBox topic = new ComboBox { MaxLength = 36 };
-        private readonly TextBox groupTitle = new TextBox { MaxLength = 36 };
-        private readonly SearchBox query = new SearchBox();
-        private readonly CheckedListBox results = new CheckedListBox { CheckOnClick = true, IntegralHeight = false, BorderStyle = BorderStyle.None };
-        private readonly FlowLayoutPanel chips = new FlowLayoutPanel { AutoScroll = true, WrapContents = true };
-        private readonly Label memberNote = Theme.Label("", true);
-        private readonly Label directHint = Theme.Label("", true);
-        private readonly Button submit = Theme.Button("打开私聊", true);
-        private readonly HashSet<long> selected = new HashSet<long>();
-        private readonly Room[] rooms;
-        private readonly string myName;
-        private long initialId;
-        private bool updating;
-        internal bool IsGroup { get; private set; }
-        internal long PersonId { get { var p = recipient.SelectedItem as Person; return p == null ? 0 : p.id; } }
-        internal string TopicName { get { return topic.Text.Trim(); } }
-        internal string GroupName { get { return groupTitle.Text.Trim(); } }
-        internal long[] MemberIds { get { return selected.ToArray(); } }
-
-        internal StartRoomDialog(Person person, Room[] rooms, string myName) : base("发起会话", 436, 295)
-        {
-            initialId = person == null ? 0 : person.id;
-            this.rooms = rooms;
-            this.myName = myName;
-            Add(directTab, 20, 18, 196, 34);
-            Add(groupTab, 220, 18, 196, 34);
-            Add(direct, 20, 65, 396, 180);
-            Add(group, 20, 65, 396, 298);
-            Place(direct, Theme.Label("聊天对象"), 0, 0, 396, 23);
-            recipient.AccessibleName = "聊天对象";
-            FormatPeople(recipient);
-            Place(direct, recipient, 0, 28, 396, 30);
-            Place(direct, Theme.Label("话题名称（选填）"), 0, 72, 396, 24);
-            topic.AccessibleName = "话题名称";
-            Place(direct, topic, 0, 102, 396, 30);
-            Place(direct, directHint, 0, 139, 396, 26);
-            Place(group, Theme.Label("群聊名称"), 0, 0, 396, 23);
-            groupTitle.AccessibleName = "群聊名称";
-            Place(group, groupTitle, 0, 28, 396, 30);
-            Place(group, Theme.Label("添加成员"), 0, 65, 396, 24);
-            query.SetHint("搜索昵称");
-            Place(group, query, 0, 96, 396, 28);
-            results.AccessibleName = "匹配成员";
-            FormatPeople(results);
-            Place(group, results, 0, 129, 396, 70);
-            chips.AccessibleName = "已选成员";
-            Place(group, chips, 0, 130, 396, 43);
-            Place(group, memberNote, 0, 178, 396, 26);
-
-            var footer = new Panel { Dock = DockStyle.Bottom, Height = 56, BackColor = Color.White };
-            var cancel = Theme.Button("取消");
-            cancel.DialogResult = DialogResult.Cancel;
-            CancelButton = cancel;
-            Place(footer, cancel, 221, 8, 75, 33);
-            Place(footer, submit, 306, 8, 110, 33);
-            Controls.Add(footer);
-            footer.BringToFront();
-            submit.DialogResult = DialogResult.OK;
-            AcceptButton = submit;
-            directTab.Click += delegate { SetMode(false); };
-            groupTab.Click += delegate { SetMode(true); };
-            recipient.SelectedIndexChanged += delegate { if (!updating) { UpdateTopics(); UpdateSubmit(); } };
-            groupTitle.TextChanged += delegate { UpdateSubmit(); };
-            query.TextChanged += delegate { RefreshResults(); };
-            results.ItemCheck += ToggleMember;
-            SetMode(false);
-            Shown += delegate { if (PersonId == 0) recipient.Focus(); else topic.Focus(); };
-        }
-
-        private static void Place(Control parent, Control control, int x, int y, int width, int height)
-        {
-            control.SetBounds(x, y, width, height);
-            parent.Controls.Add(control);
-        }
-
-        private void SetMode(bool groupMode)
-        {
-            IsGroup = groupMode;
-            direct.Visible = !groupMode;
-            group.Visible = groupMode;
-            directTab.BackColor = groupMode ? Color.White : Theme.Action;
-            groupTab.BackColor = groupMode ? Theme.Action : Color.White;
-            submit.Text = groupMode ? "创建群聊" : "打开私聊";
+            selected.RemoveWhere(value => !Known.Any(p => p.id == value));
+            RefreshRecipients(false);
             RefreshResults();
             UpdateSubmit();
-            if (groupMode) groupTitle.Focus();
         }
 
-        protected override void PeopleChanged()
+        private void RefreshRecipients(bool searchChanged)
         {
-            long id = PersonId == 0 ? initialId : PersonId;
-            string typed = topic.Text;
+            string filter = recipientQuery.Text.Trim();
+            var matches = Known.Where(p => Matches(p, filter)).ToArray();
+            long previous = PersonId;
+            long desired = previous == 0 && !searchChanged ? initialId : previous;
+            int index = Array.FindIndex(matches, p => p.id == desired);
+            if (index < 0 && searchChanged && filter.Length > 0 && matches.Length == 1) index = 0;
+            int top = recipient.Items.Count == 0 ? 0 : recipient.TopIndex;
+
             updating = true;
+            recipient.BeginUpdate();
             try
             {
                 recipient.Items.Clear();
-                recipient.Items.AddRange(Known);
-                recipient.SelectedIndex = Array.FindIndex(Known, p => p.id == id);
-                if (PersonId != 0) initialId = 0;
-                selected.RemoveWhere(value => !Known.Any(p => p.id == value));
-                UpdateTopics();
-                if (PersonId == id) topic.Text = typed;
+                recipient.Items.AddRange(matches);
+                recipient.SelectedIndex = index;
+                if (!searchChanged && matches.Length > 0) recipient.TopIndex = Math.Min(Math.Max(0, top), matches.Length - 1);
             }
-            finally { updating = false; }
-            RefreshResults();
+            finally { recipient.EndUpdate(); updating = false; }
+
+            if (PersonId != 0) initialId = 0;
+            recipientEmpty.Text = filter.Length == 0 ? "暂未发现其他设备" : "没有匹配的联系人";
+            recipientEmpty.Visible = matches.Length == 0;
+            recipient.Visible = matches.Length > 0;
+            if (PersonId != previous) UpdateTopics();
             UpdateSubmit();
         }
 
@@ -455,7 +424,7 @@ namespace Tongwang
             chips.Top = matches.Length > 0 ? 201 : 130;
             memberNote.Top = chips.Bottom + 2;
             memberNote.Text = query.Text.Trim().Length > 0 && matches.Length == 0 ? "没有匹配的成员" : myName + "（我）将自动加入。";
-            ClientSize = new Size(436, IsGroup ? memberNote.Bottom + group.Top + 59 : 295);
+            ClientSize = new Size(436, IsGroup ? memberNote.Bottom + group.Top + 59 : DirectHeight);
             RefreshChips();
         }
 
